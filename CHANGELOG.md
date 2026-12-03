@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-03
+
+No user-facing changes.
+
 ## [0.3.1] - 2026-12-03
 
 ### Fixed
@@ -91,7 +95,8 @@ No user-facing changes.
 
 - Correct refresh guidance: restart Pi after template capabilities change; `/reload` retains the active model’s efforts.
 
-[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.2.2...v0.2.3

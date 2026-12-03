@@ -110,6 +110,7 @@ test("default database respects XDG_CACHE_HOME and creates private directory and
 test("independent processes race for distinct slots, exhaust capacity and retain busy ownership", { timeout: 15000 }, async (t) => {
   const path = fixture(t);
   const workers = await Promise.all(Array.from({ length: 5 }, () => worker(t, path)));
+  assert.equal(existsSync(path), false, "all workers race on a cold database");
   const assignments = await Promise.all(workers.map((child) => child.call("acquire", "scope", "same-session", [0, 1, 2], [])));
   assert.deepEqual(assignments.filter((slot) => slot !== undefined).sort(), [0, 1, 2]);
   assert.equal(assignments.filter((slot) => slot === undefined).length, 2);
@@ -236,7 +237,9 @@ test("write contention fails within one second and recovers after unlocking", { 
     t.diagnostic(`${name} contention: ${Math.round(elapsed)} ms`);
     assert.ok(elapsed < 1000, `${name} blocked for ${Math.round(elapsed)} ms`);
   }
-  assert.deepEqual(leases.list("scope"), [{ slotId: 0, sessionId: "original", pid: process.pid }]);
+  const expected = [{ slotId: 0, sessionId: "original", pid: process.pid }];
+  assert.deepEqual(leases.list("scope"), expected);
+  assert.deepEqual(manager(t, path).list("scope"), expected, "first inspection can read an initialized database during a write");
   await locker.call("unlock");
   assert.equal(leases.acquire("scope", "original", [0, 1], []), 0);
   assert.equal(unopened.acquire("scope", "new", [0, 1], []), 1);

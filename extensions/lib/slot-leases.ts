@@ -89,17 +89,21 @@ export class SlotLeases {
     const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
     const db = new DatabaseSync(this.dbPath);
     try {
-      db.exec(`
-        PRAGMA busy_timeout = 200;
-        CREATE TABLE IF NOT EXISTS leases (
-          scope TEXT NOT NULL,
-          slot_id INTEGER NOT NULL,
-          session_id TEXT NOT NULL,
-          pid INTEGER NOT NULL,
-          owner TEXT NOT NULL UNIQUE,
-          PRIMARY KEY (scope, slot_id)
-        );
-      `);
+      db.exec("PRAGMA busy_timeout = 200");
+      const initialized = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'leases'").get();
+      if (!initialized) {
+        // Serialize first-time schema creation without upgrading a read transaction.
+        this.transaction(db, () => db.exec(`
+          CREATE TABLE IF NOT EXISTS leases (
+            scope TEXT NOT NULL,
+            slot_id INTEGER NOT NULL,
+            session_id TEXT NOT NULL,
+            pid INTEGER NOT NULL,
+            owner TEXT NOT NULL UNIQUE,
+            PRIMARY KEY (scope, slot_id)
+          );
+        `));
+      }
     } catch (error) {
       db.close();
       throw error;

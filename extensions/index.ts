@@ -15,7 +15,12 @@ export default function (pi: ExtensionAPI) {
   async function refreshReasoningEfforts(ctx: ExtensionContext) {
     pendingDiscovery?.abort();
     const model = ctx.model;
-    if (!model || !reasoning.isAutomaticCandidate(model)) return;
+    if (!model || !reasoning.isAutomaticCandidate(model, true)) return;
+    if (!model.reasoning) {
+      // Pi copies models with overrides, even when reasoning: false matches the catalog value.
+      const nativeModels = ctx.modelRegistry.getRegisteredNativeProvider(model.provider)?.getModels();
+      if (!nativeModels?.includes(model) || ctx.modelRegistry.find(model.provider, model.id) !== model) return;
+    }
 
     const controller = new AbortController();
     pendingDiscovery = controller;
@@ -28,7 +33,7 @@ export default function (pi: ExtensionAPI) {
       if (!connection || signal.aborted) return;
       const props = await discovery.fetchLoadedModelProps(connection.baseUrl, model.id, connection.headers, signal);
       if (signal.aborted || ctx.model !== model) return;
-      const enhancedModel = reasoning.withReasoningEfforts(model, props);
+      const enhancedModel = reasoning.withReasoningEfforts(model, props, true);
       if (!enhancedModel) return;
 
       const thinkingLevel = pi.getThinkingLevel();

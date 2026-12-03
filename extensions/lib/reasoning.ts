@@ -13,8 +13,8 @@ const QWEN_THINKING_MAP = {
 
 type ChatModel = Model<"openai-completions">;
 
-export function isAutomaticCandidate(model: Model<Api>): model is ChatModel {
-  if (model.provider !== "llama.cpp" || model.api !== "openai-completions" || !model.reasoning) return false;
+export function isAutomaticCandidate(model: Model<Api>, allowUnrecognized = false): model is ChatModel {
+  if (model.provider !== "llama.cpp" || model.api !== "openai-completions" || (!model.reasoning && !allowUnrecognized)) return false;
   const compat = (model as ChatModel).compat;
   if (compat?.thinkingFormat && compat.thinkingFormat !== "qwen-chat-template") return false;
   if (compat?.supportsReasoningEffort || compat?.chatTemplateKwargs) return false;
@@ -25,8 +25,8 @@ export function isAutomaticCandidate(model: Model<Api>): model is ChatModel {
   );
 }
 
-export function withReasoningEfforts(model: Model<Api>, props: unknown): ChatModel | undefined {
-  if (!isAutomaticCandidate(model) || !isRecord(props)) return undefined;
+export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnrecognized = false): ChatModel | undefined {
+  if (!isAutomaticCandidate(model, allowUnrecognized) || !isRecord(props)) return undefined;
   const caps = props.chat_template_caps;
   if (!isRecord(caps) || caps.supports_reasoning_effort !== true) return undefined;
   const reported = caps.reasoning_effort_levels;

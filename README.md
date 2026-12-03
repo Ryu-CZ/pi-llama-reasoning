@@ -72,7 +72,7 @@ These are **server options**, not Pi options: three slots share one context pool
 
 ## Limits
 
-- Reasoning levels appear only for loaded models that Pi recognizes as reasoning-capable and whose server reports supported level names.
+- Reasoning levels appear only for loaded models whose server reports supported level names. This includes effort-only templates such as Inkling-2-Mini when using Pi’s unmodified built-in model entry.
 - If discovery fails or the reported levels are unsupported, Pi keeps its usual behavior.
 - **Restart Pi** after changing a model’s available reasoning levels; `/reload` won’t refresh them.
 

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Support Pi 1.6.1 through 1.8.0.
+- Show native effort levels for templates such as Inkling-2-Mini that Pi does not detect on its own.
 
 ## [0.2.3] - 2026-11-21
 

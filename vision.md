@@ -296,6 +296,7 @@ Project setup follows `pi-minimal-footer`: TypeScript under `extensions/`, Node 
 
 ## Verification
 
+- Effort-only templates: llama.cpp’s detector reports `minimal`, `low`, `medium`, `high`, and `max` for Inkling-2-Mini’s official template, without loading weights. Pi’s stock detector returns `reasoning: false` because the template lacks `enable_thinking`. The extension only promotes a non-reasoning model when the active, native, and effective catalog entries are the same object. Pi copies configured entries, including an explicit `reasoning: false` override; copies fail closed. The integration fixture verifies the selector, serialized effort, and explicit disable. All 62 tests passed on Pi 1.5.2 through 1.8.0 on Node.js 22.19.0 and 26.13.1. No GGUF or live generation was tested.
 - Autoload regression: the router fixture serves an unloaded preset, transitions it to loaded on the first chat request, and exposes reasoning capabilities and slots afterward. The first request makes no model-specific `/props` or `/slots` probes and sends no native effort or slot/cache overrides. After a real Pi catalog refresh and model reselection, the next request sends native effort, budget, and slot/cache fields. All 61 tests passed on Pi 1.5.2, 1.6.0, 1.6.1, 1.7.0, and 1.8.0 with Node.js 22.19.0 and 26.13.1. No extra event subscription is needed for this path; no live autoload was tested.
 - Pi 1.5.2, 1.6.0, 1.6.1, 1.7.0, and 1.8.0: typecheck and all 60 tests passed on Node.js 22.19.0 and 26.13.1. CI covers all five Pi releases; local installs pin 1.8.0. Integration tests exercise Pi’s real loader, provider, and serializer against a local HTTP fixture, not a live router.
 - Pi 1.6.0: typecheck and all 60 tests passed on Node.js 22.19.0 and 26.10.0. The packed extension installed alongside Pi 1.6.0 with strict peer resolution. Integration tests used a local HTTP fixture, not a live router.
@@ -344,7 +345,6 @@ The dead-code/test audit found no unused source exports or obsolete tests. Retai
 
 - Live generation with each supported effort and off mode.
 - A safe refresh path that distinguishes extension-owned metadata from user overrides.
-- Support for reasoning-capable templates missed by Pi’s current detection, without overriding explicit disables.
 
 ## Documentation boundary
 

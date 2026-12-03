@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -35,6 +35,8 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
   let simulateAutoload = false;
   let exposeSlots = false;
   let serverProps = props;
+  const qwenTemplate = "{% if enable_thinking %}think{% endif %}";
+  let serverTemplate = qwenTemplate;
   const catalog = { data: [{
     id: "qwen", status: { value: "loaded" }, meta: { n_ctx: 32768 },
     architecture: { input_modalities: ["text"], output_modalities: ["text"] },
@@ -51,7 +53,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
       res.end(JSON.stringify({ models_autoload: simulateAutoload }));
     } else if (req.url.startsWith("/props?")) {
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ ...serverProps, chat_template: "{% if enable_thinking %}think{% endif %}",
+      res.end(JSON.stringify({ ...serverProps, chat_template: serverTemplate,
         ...(exposeSlots ? { endpoint_slots: true, total_slots: 1 } : {}),
       }));
     } else if (req.url === "/slots?model=qwen" && exposeSlots) {
@@ -78,8 +80,9 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
   await credentials.modify("llama.cpp", async () => ({
     type: "api_key", key: "fixture-key", env: { LLAMA_BASE_URL: root },
   }));
+  const modelsPath = join(dir, "models.json");
   const runtime = await ModelRuntime.create({
-    credentials, modelsPath: null, modelsStorePath: join(dir, "models-cache.json"), refreshOnCreate: false,
+    credentials, modelsPath, modelsStorePath: join(dir, "models-cache.json"), refreshOnCreate: false,
   });
   const { provider } = createLlamaProvider();
   runtime.registerNativeProvider(provider);
@@ -190,6 +193,46 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     const payload = lastCompletionPayload();
     assert.equal(payload.chat_template_kwargs.reasoning_effort, "medium");
     assert.equal(payload.thinking_budget_tokens, 4096);
+  });
+
+  await t.test("discovers Inkling-style efforts unless models.json explicitly disables reasoning", async (t) => {
+    t.after(() => {
+      catalog.data.pop();
+      serverTemplate = qwenTemplate;
+      serverProps = props;
+      return rm(modelsPath, { force: true });
+    });
+    catalog.data.push({ ...catalog.data[0], id: "inkling" });
+    const levels = ["minimal", "low", "medium", "high", "max"];
+    serverTemplate = "{{ reasoning_effort }}";
+    serverProps = { chat_template_caps: {
+      supports_reasoning_effort: true, reasoning_effort_levels: levels, supports_preserve_reasoning: true,
+    } };
+    const refreshCatalog = async () => {
+      assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+      const model = runtime.getModel("llama.cpp", "inkling");
+      assert.equal(model?.reasoning, false, "Pi does not detect effort-only templates");
+      return model;
+    };
+
+    const nativeModel = await refreshCatalog();
+    await session.setModel(nativeModel);
+    assert.deepEqual(session.getAvailableThinkingLevels(), levels);
+    session.setThinkingLevel("max");
+    await session.prompt("Use the maximum effort.");
+    assert.equal(session.getLastAssistantText(), "Hello.");
+    assert.deepEqual(lastCompletionPayload().chat_template_kwargs, {
+      preserve_thinking: true, reasoning_effort: "max",
+    });
+
+    await writeFile(modelsPath, JSON.stringify({ providers: { "llama.cpp": { modelOverrides: {
+      inkling: { reasoning: false },
+    } } } }));
+    const disabled = await refreshCatalog();
+    await session.setModel(disabled);
+    await session.prompt("Reasoning is explicitly disabled in Pi.");
+    assert.equal(session.model.reasoning, false);
+    assert.equal(lastCompletionPayload().chat_template_kwargs?.reasoning_effort, undefined);
   });
 
   await t.test("autoloads on generation, then discovers efforts and pins once loaded", async () => {

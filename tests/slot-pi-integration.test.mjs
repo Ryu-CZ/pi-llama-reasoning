@@ -8,6 +8,8 @@ import test from "node:test";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createAgentSession, createEventBus, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 
+import { registerProvider } from "./helpers/register-provider.mjs";
+
 const piEntry = import.meta.resolve("@earendil-works/pi-coding-agent");
 const { loadExtensions } = await import(new URL("./core/extensions/loader.js", piEntry));
 const { createLlamaProvider } = await import(new URL("./extensions/llama/provider.js", piEntry));
@@ -78,7 +80,7 @@ test("real Pi sessions forward distinct stable slot IDs through the built-in pro
     await credentials.modify("llama.cpp", async () => ({ type: "api_key", key: "test-key", env: { LLAMA_BASE_URL: root } }));
     const runtime = await ModelRuntime.create({ credentials, modelsPath: null,
       modelsStorePath: join(dir, "models.json"), refreshOnCreate: false });
-    runtime.registerNativeProvider(createLlamaProvider().provider);
+    await registerProvider(t, runtime, createLlamaProvider().provider);
     assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
     const events = createEventBus();
     events.on("test:slot-control-result", (result) => { inRequestControlResults.push(result); });

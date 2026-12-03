@@ -10,6 +10,7 @@ import {
   createAgentSession, createEventBus, ModelRuntime, SessionManager, SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { props } from "./helpers/model.mjs";
+import { registerProvider } from "./helpers/register-provider.mjs";
 
 // Use Pi's actual loader and built-in provider, not reimplementations in the fixture.
 const piEntry = import.meta.resolve("@earendil-works/pi-coding-agent");
@@ -85,7 +86,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     credentials, modelsPath, modelsStorePath: join(dir, "models-cache.json"), refreshOnCreate: false,
   });
   const { provider } = createLlamaProvider();
-  runtime.registerNativeProvider(provider);
+  await registerProvider(t, runtime, provider);
   const refresh = await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true });
   assert.equal(refresh.errors.size, 0);
   const original = runtime.getModel("llama.cpp", "qwen");

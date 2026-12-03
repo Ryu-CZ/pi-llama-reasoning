@@ -18,8 +18,22 @@ const { createLlamaProvider } = await import(new URL("./extensions/llama/provide
 
 test("Pi loader, built-in provider, thinking selector and serializer work together", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-llama-reasoning-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const oldCache = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = dir;
+  let session;
+  t.after(async () => {
+    try {
+      await session?.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+    } finally {
+      session?.dispose();
+      if (oldCache === undefined) delete process.env.XDG_CACHE_HOME;
+      else process.env.XDG_CACHE_HOME = oldCache;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   const requests = [];
+  let simulateAutoload = false;
+  let exposeSlots = false;
   let serverProps = props;
   const catalog = { data: [{
     id: "qwen", status: { value: "loaded" }, meta: { n_ctx: 32768 },
@@ -32,10 +46,19 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     if (req.url === "/models") {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(catalog));
-    } else if (req.url.startsWith("/props")) {
+    } else if (req.url === "/props") {
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ ...serverProps, chat_template: "{% if enable_thinking %}think{% endif %}" }));
+      res.end(JSON.stringify({ models_autoload: simulateAutoload }));
+    } else if (req.url.startsWith("/props?")) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ ...serverProps, chat_template: "{% if enable_thinking %}think{% endif %}",
+        ...(exposeSlots ? { endpoint_slots: true, total_slots: 1 } : {}),
+      }));
+    } else if (req.url === "/slots?model=qwen" && exposeSlots) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify([{ id: 0, is_processing: false }]));
     } else if (req.url === "/v1/chat/completions") {
+      if (simulateAutoload) catalog.data[0].status.value = "loaded";
       res.setHeader("Content-Type", "text/event-stream");
       res.end(`data: ${JSON.stringify({
         id: "test", object: "chat.completion.chunk", created: 1, model: "qwen",
@@ -85,12 +108,11 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
       assert.deepEqual(loaded.errors, []);
     },
   };
-  const { session } = await createAgentSession({
+  ({ session } = await createAgentSession({
     cwd: dir, agentDir: dir, model: original, thinkingLevel: "medium", modelRuntime: runtime,
     resourceLoader, noTools: true, sessionManager: SessionManager.inMemory(dir),
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
-  });
-  t.after(() => session.dispose());
+  }));
   const errors = [];
   await session.bindExtensions({ onError: (error) => errors.push(error) });
   assert.deepEqual(errors, []);
@@ -168,6 +190,42 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     const payload = lastCompletionPayload();
     assert.equal(payload.chat_template_kwargs.reasoning_effort, "medium");
     assert.equal(payload.thinking_budget_tokens, 4096);
+  });
+
+  await t.test("autoloads on generation, then discovers efforts and pins once loaded", async () => {
+    const entry = catalog.data[0];
+    entry.source = "preset"; // Older supported Pi versions only autoload presets.
+    entry.status.value = "unloaded";
+    simulateAutoload = true;
+    exposeSlots = true;
+    const before = requests.length;
+    assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+    const unloaded = runtime.getModel("llama.cpp", "qwen");
+    assert.equal(unloaded?.reasoning, false);
+    await session.setModel(unloaded);
+    await session.prompt("Autoload on this request.");
+    assert.equal(session.getLastAssistantText(), "Hello.");
+    assert.equal(entry.status.value, "loaded");
+    assert.ok(!requests.slice(before).some(({ path }) => path.startsWith("/props?") || path.startsWith("/slots")),
+      "no model-specific probes before the router autoloads on generation");
+    const first = lastCompletionPayload();
+    assert.equal(first.chat_template_kwargs?.reasoning_effort, undefined);
+    assert.equal(first.id_slot, undefined);
+    assert.equal(first.cache_prompt, undefined);
+
+    assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+    const refreshed = runtime.getModel("llama.cpp", "qwen");
+    assert.equal(refreshed?.reasoning, true);
+    await session.setModel(refreshed);
+    session.setThinkingLevel("medium");
+    await session.prompt("Use the loaded model.");
+    assert.equal(session.getLastAssistantText(), "Hello.");
+    assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
+    const next = lastCompletionPayload();
+    assert.equal(next.chat_template_kwargs.reasoning_effort, "medium");
+    assert.equal(next.thinking_budget_tokens, 8192);
+    assert.equal(next.id_slot, 0);
+    assert.equal(next.cache_prompt, true);
   });
 
   assert.ok(requests.every((request) => request.headers.authorization === "Bearer fixture-key"));

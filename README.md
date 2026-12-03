@@ -23,7 +23,7 @@ No replacement provider or new connection setup. Keep Pi’s usual login, model 
 
 ## Install
 
-Supports Pi **1.5.2 through 1.6.0**. Requires Node.js **22.19.0+**.
+Supports Pi **1.5.2 through 1.8.0**. Requires Node.js **22.19.0+**.
 
 ```bash
 pi install npm:pi-llama-reasoning

@@ -81,6 +81,6 @@ Pass these flags to the **llama.cpp server**. The three slots share one context 
 
 - Reasoning levels appear only for loaded models whose server reports supported level names. This includes effort-only templates such as Inkling-2-Mini when using Pi’s unmodified built-in model entry.
 - If discovery fails or the reported levels are unsupported, Pi keeps its usual behavior.
-- **Restart Pi** after changing a model’s available reasoning levels; `/reload` won’t refresh them.
+- Switching to a built-in llama.cpp model with `/model` picks up changes to its context size. If it’s already active, run `/reload` and reselect it.
 
 See [vision.md](https://github.com/Ryu-CZ/pi-llama-reasoning/blob/main/vision.md) for design, implementation, and development notes.

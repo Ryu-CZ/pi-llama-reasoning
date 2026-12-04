@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ModelSelectEvent } from "@earendil-works/pi-coding-agent";
 import * as discovery from "./lib/discovery.ts";
 import * as reasoning from "./lib/reasoning.ts";
 import { resolveConnection } from "./lib/connection.ts";
@@ -11,6 +11,25 @@ export default function (pi: ExtensionAPI) {
   registerSlotPinning(pi);
   const warnedModelIds = new Set<string>();
   let pendingDiscovery: AbortController | undefined;
+  const applyingCatalogModels = new WeakSet<ModelSelectEvent["model"]>();
+
+  function isNativeCatalogModel(ctx: ExtensionContext, model: ModelSelectEvent["model"]) {
+    const nativeModels = ctx.modelRegistry.getRegisteredNativeProvider(model.provider)?.getModels();
+    return nativeModels?.includes(model) && ctx.modelRegistry.find(model.provider, model.id) === model;
+  }
+
+  async function refreshLlamaCatalog(ctx: ExtensionContext) {
+    try {
+      const result = await ctx.modelRegistry.refresh({
+        providers: ["llama.cpp"],
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+      if (!result.aborted && !result.errors.has("llama.cpp")) return true;
+    } catch {
+    }
+    ctx.ui.notify("Could not refresh the llama.cpp model catalog.", "warning");
+    return false;
+  }
 
   async function refreshReasoningEfforts(ctx: ExtensionContext) {
     pendingDiscovery?.abort();
@@ -18,8 +37,7 @@ export default function (pi: ExtensionAPI) {
     if (!model || !reasoning.isAutomaticCandidate(model, true)) return;
     if (!model.reasoning) {
       // Pi copies models with overrides, even when reasoning: false matches the catalog value.
-      const nativeModels = ctx.modelRegistry.getRegisteredNativeProvider(model.provider)?.getModels();
-      if (!nativeModels?.includes(model) || ctx.modelRegistry.find(model.provider, model.id) !== model) return;
+      if (!isNativeCatalogModel(ctx, model)) return;
     }
 
     const controller = new AbortController();
@@ -48,8 +66,33 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  pi.on("session_start", async (_event, ctx) => refreshReasoningEfforts(ctx));
-  pi.on("model_select", async (_event, ctx) => refreshReasoningEfforts(ctx));
+  async function refreshSelectedModel(ctx: ExtensionContext, model: ModelSelectEvent["model"]) {
+    if (model.provider !== "llama.cpp" || ctx.model !== model || !isNativeCatalogModel(ctx, model)) return;
+    if (!(await refreshLlamaCatalog(ctx)) || ctx.model !== model) return;
+    const refreshed = ctx.modelRegistry.find(model.provider, model.id);
+    if (!refreshed || refreshed === model) return;
+
+    applyingCatalogModels.add(refreshed);
+    try {
+      const thinkingLevel = pi.getThinkingLevel();
+      if (await pi.setModel(refreshed)) pi.setThinkingLevel(thinkingLevel);
+    } finally {
+      applyingCatalogModels.delete(refreshed);
+    }
+  }
+
+  pi.on("session_start", async (event, ctx) => {
+    if (event.reason === "reload" && ctx.modelRegistry.getRegisteredNativeProvider("llama.cpp")) {
+      await refreshLlamaCatalog(ctx);
+    }
+    await refreshReasoningEfforts(ctx);
+  });
+
+  pi.on("model_select", async (event, ctx) => {
+    if (event.model && applyingCatalogModels.has(event.model)) return;
+    if (event.source === "set") await refreshSelectedModel(ctx, event.model);
+    await refreshReasoningEfforts(ctx);
+  });
   // /llama or another extension may replace the active model with a fresh catalog entry.
   pi.on("before_agent_start", async (_event, ctx) => refreshReasoningEfforts(ctx));
   pi.on("session_shutdown", () => {

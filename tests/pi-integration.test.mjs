@@ -174,12 +174,19 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
   });
 
-  await t.test("reload retains enhanced metadata instead of rediscovering changed capabilities", async (t) => {
-    t.after(() => { serverProps = props; });
+  await t.test("reload refreshes the llama catalog while preserving the active model", async (t) => {
+    t.after(() => {
+      serverProps = props;
+      catalog.data[0].meta.n_ctx = 32768;
+    });
     serverProps = { chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: ["low"] } };
+    catalog.data[0].meta.n_ctx = 8192;
     const before = requests.length;
+    const active = session.model;
     await session.reload();
-    assert.equal(requests.length, before, "reload does not query the router");
+    assert.ok(requests.slice(before).some((request) => request.path === "/models"));
+    assert.equal(runtime.getModel("llama.cpp", "qwen").contextWindow, 8192);
+    assert.equal(session.model, active);
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
   });
 
@@ -194,6 +201,23 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     const payload = lastCompletionPayload();
     assert.equal(payload.chat_template_kwargs.reasoning_effort, "medium");
     assert.equal(payload.thinking_budget_tokens, 4096);
+  });
+
+  await t.test("selecting a native catalog model applies a changed context size", async (t) => {
+    const entry = catalog.data[0];
+    t.after(() => { entry.meta.n_ctx = 32768; });
+    const selected = runtime.getModel("llama.cpp", "qwen");
+    const otherModel = { ...enhanced, id: "another-model" };
+    entry.meta.n_ctx = 16384;
+    await session.setModel(otherModel);
+    await session.setModel(selected);
+    assert.equal(session.model.contextWindow, 16384);
+
+    await session.setModel(otherModel);
+    const before = requests.length;
+    await session.setModel({ ...enhanced, contextWindow: 4096 });
+    assert.equal(session.model.contextWindow, 4096);
+    assert.equal(requests.length, before, "switching to an overridden model does not query the router");
   });
 
   await t.test("discovers Inkling-style efforts unless models.json explicitly disables reasoning", async (t) => {

@@ -253,11 +253,15 @@ This also means the extension cannot distinguish an explicit reasoning disable f
 - Discard results if the active model changed while discovery was running.
 - Warn once per model on discovery errors; leave its settings unchanged.
 
-### Do not promise rediscovery on reload
+### Catalog refresh and active models on reload
+
+On `session_start` with reason `reload`, refresh the registered llama.cpp provider through Pi's model registry before running active-model reasoning discovery. Pi handles authentication, offline mode, context-window calculation, and catalog persistence. The refresh is bounded to three seconds and does not replace the active model. Reselect the model to use the refreshed catalog entry.
 
 Pi 1.5.2 can retain the enhanced active model across `/reload`. The fresh extension instance sees its `chat-template` settings as explicit configuration and skips discovery.
 
-A blind review reproduced this with the actual Pi loader and `session.reload()`: no discovery requests, old efforts retained after the server’s reported capabilities changed. The integration test covers this behavior. Restarting Pi is the current refresh path.
+The loader integration test changes the router's reported context size, calls `session.reload()`, and checks that the catalog updates while the active model retains its metadata.
+
+An explicit `model_select` also refreshes the llama.cpp catalog when the selected model is an untouched native entry. Pi exposes provider-wide refresh, so this reuses that API. If the selection is still current, apply the refreshed entry and run reasoning discovery against it. Pi can skip the event when reselecting the same model. Models with overrides keep their selected metadata.
 
 Do not relax override detection just to accept previously enhanced models; that risks overwriting real user configuration.
 
@@ -345,16 +349,10 @@ The dead-code/test audit found no unused source exports or obsolete tests. Retai
 - Documented the all-or-nothing label check in `withReasoningEfforts()`: require `supports_reasoning_effort: true` and a nonempty list containing only Pi-supported effort labels. A mixed list such as `["low", "custom"]` rejects the enhancement, not just the custom entry. Existing malformed-report tests cover this fallback.
 - Removed the obsolete budget footer from `media/preview.png` with a bottom crop (1600×900 → 1600×800). Visually checked that the model/version caption and selector comparison remain intact. Removed the historical disclaimer from its README alt text; budget behavior is described in the text, not the image.
 
-## Planned features
-
-### Refresh stale cached context windows
-
-Pi persists discovered models (including classifier entries) to `~/.pi/agent/models-store.json` with a cached `contextWindow`. When the llama.cpp router's `--ctx-size` for a model changes (for example, cutting Kev-4B-Artemis from 16384 to 8192 via its preset and reloading), the store keeps the old value until a full catalog refresh republishes it; observed 2026-12-04: live `meta.n_ctx` was 8192 while the store still held 16384. Runtime behaviour is unaffected because `contextWindowOf()` prefers the live `meta.n_ctx` for loaded models, but the persisted cache is misleading and survives as a fallback. Candidate fix: on catalog refresh, detect a mismatch between the stored `contextWindow` and the router-reported context (loaded `meta.n_ctx`, or `--ctx-size` from status args) and republish the corrected entry; keep user overrides intact. Verification: change a preset ctx-size, reload the router, refresh Pi's catalog, and confirm the store entry matches the new value.
-
 ## Next evidence needed
 
 - Live generation with each supported effort and off mode.
-- A safe refresh path that distinguishes extension-owned metadata from user overrides.
+- A safe way to apply refreshed catalog metadata to the active model while preserving user overrides.
 
 ## Documentation boundary
 

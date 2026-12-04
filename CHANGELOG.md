@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Refresh llama.cpp catalog metadata on `/reload` and pick up context-size changes when selecting a built-in model with `/model`.
+
 ## [0.4.0] - 2026-12-04
 
 ### Changed

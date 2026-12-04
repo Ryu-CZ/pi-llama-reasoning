@@ -20,7 +20,26 @@ function scopeOf(baseUrl: string, modelId: string): string {
   return createHash("sha256").update(JSON.stringify([url.href, modelId])).digest("hex");
 }
 
-export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases()) {
+export interface SlotStatusConfig {
+  pinned?: string;
+  unavailable?: string;
+  explicitServer?: string;
+  allBusy?: string;
+  explicitUnavailable?: string;
+  failed?: string;
+}
+
+const DEFAULT_STATUS: Required<SlotStatusConfig> = {
+  pinned: "llama slot",
+  unavailable: "llama slots: unavailable; unpinned",
+  explicitServer: "llama slots: explicit server selection; unpinned",
+  allBusy: "llama slots: all busy or leased; unpinned",
+  explicitUnavailable: "llama slots: explicit slot unavailable; request unchanged",
+  failed: "llama slots: discovery or coordination failed; request unchanged",
+};
+
+export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases(), statusConfig: Partial<SlotStatusConfig> = {}) {
+  const status = { ...DEFAULT_STATUS, ...statusConfig };
   let epoch = 0;
   let activeModel: string | undefined;
   let pending: AbortController | undefined;
@@ -53,7 +72,7 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
     reply(true);
   });
 
-  function status(ctx: ExtensionContext, message: string, warning = false) {
+  function setStatus(ctx: ExtensionContext, message: string, warning = false) {
     ctx.ui.setStatus("llama-slots", message);
     if (warning && lastWarning !== message) ctx.ui.notify(message, "warning");
     lastWarning = warning ? message : undefined;
@@ -112,13 +131,13 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
       if (signal.aborted || currentEpoch !== epoch || activeModel !== modelKey(ctx)) return;
       if (!inspected) {
         leases.release();
-        status(ctx, "llama slots: unavailable; unpinned", true);
+        setStatus(ctx, status.unavailable, true);
         return;
       }
       const explicit = event.payload.id_slot;
       if (explicit !== undefined && (!Number.isSafeInteger(explicit) || (explicit as number) < 0)) {
         leases.release();
-        status(ctx, "llama slots: explicit server selection; unpinned", true);
+        setStatus(ctx, status.explicitServer, true);
         return;
       }
       const { slots, scope } = inspected;
@@ -127,16 +146,15 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
       const slot = leases.acquire(scope, ctx.sessionManager.getSessionId(), slots.map((s) => s.id),
         slots.filter((s) => s.busy).map((s) => s.id), requestedSlot);
       if (slot === undefined) {
-        status(ctx, explicit === undefined ? "llama slots: all busy or leased; unpinned" :
-          "llama slots: explicit slot unavailable; request unchanged", true);
+        setStatus(ctx, explicit === undefined ? status.allBusy : status.explicitUnavailable, true);
         return;
       }
-      status(ctx, `llama slot: ${slot}${event.payload.cache_prompt === false ? " (cache disabled)" : ""}`);
+      setStatus(ctx, `${status.pinned}: ${slot}${event.payload.cache_prompt === false ? " (cache disabled)" : ""}`);
       return { ...event.payload, id_slot: explicit === undefined ? slot : explicit,
         cache_prompt: event.payload.cache_prompt === undefined ? true : event.payload.cache_prompt };
     } catch {
       if (!controller.signal.aborted && !ctx.signal?.aborted && currentEpoch === epoch) {
-        status(ctx, "llama slots: discovery or coordination failed; request unchanged", true);
+        setStatus(ctx, status.failed, true);
       }
     } finally {
       if (pending === controller) pending = undefined;

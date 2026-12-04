@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Make slot status messages configurable via `slotStatus` config.
+- Set `slotStatus` to `false` to hide the slot status from the footer.
 
 ## [0.3.3] - 2026-12-04
 

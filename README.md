@@ -8,18 +8,9 @@
   <a href="https://pi.dev/packages/pi-llama-reasoning"><img src="https://img.shields.io/badge/pi-package-1a1a2e" alt="pi package"></a>
 </p>
 
-Extends [Pi](https://pi.dev)’s built-in llama.cpp integration with native reasoning-effort selection and automatic session slot pinning.
+Choose your llama.cpp model’s reasoning level in [Pi](https://pi.dev). When several Pi sessions share a model, the extension assigns them separate server slots when available.
 
 ![Pi 1.5.2 with and without the extension: discover and select native reasoning levels; keep agents A and B on separate slots to support cache reuse. The unpinned example shows B displacing A’s cached context while another slot is unused. Pinning does not guarantee cache retention.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/readme-preview.png)
-
-## Why use it?
-
-Pi already handles connection, model selection, and generation. This extension adds:
-
-- **Native reasoning levels:** choose model-reported efforts such as `low`, `medium`, and `xhigh` through Pi’s thinking selector.
-- **Automatic slot pinning:** keep sessions on separate available server slots across turns, reducing the chance that agents displace each other’s cached conversations.
-
-No replacement provider or new connection setup. Keep Pi’s usual login, model picker, and `/llama` commands.
 
 ## Install
 
@@ -35,17 +26,19 @@ Restart Pi after installing.
 
 1. Connect to your llama.cpp router with `/login llama.cpp` if you haven’t already.
 2. Load a model through `/llama`, then select it through `/model`.
-3. Run `/thinking` and choose a reasoning level.
+3. Run `/thinking` and choose a level the model supports, such as `low` or `medium`.
 
 Native efforts use Pi’s thinking token budgets. Explicit reasoning, budget, sampling, slot, and cache settings are preserved. Thinking tokens still count toward the model’s output and context limits.
 
 ## Sharing a model between agents
 
-A server slot can retain a session’s cached conversation between turns. Assignments are automatic when slots are available; no extra Pi setup is needed.
+Slots help sessions reuse cached conversation history across turns. Pi sessions get separate slots automatically when the server has slots available.
+
+### Inspect Slots
 
 Run `/slots` to inspect slots, busy/idle state, counters, and local session assignments. The footer shows your slot or why it has no assignment.
 
-Example output (illustrative values; missing counters appear as `?`):
+Example output. A `?` means the server did not report that counter.
 
 ```text
 qwen
@@ -58,13 +51,27 @@ qwen
 Snapshot only. Counters are not total KV memory usage; local leases do not identify external clients.
 ```
 
-The server needs slot inspection enabled and enough slots for your sessions. For example, our tested three-slot setup uses:
+### Hide the Footer
+
+To hide the slot status, add this to your Pi settings and restart Pi. Slot pinning, `/slots`, and warning notifications stay available.
+
+```json
+{
+  "piLlamaReasoning": {
+    "slotStatus": false
+  }
+}
+```
+
+### Server Setup
+
+Enable slot inspection on your llama.cpp server and give it enough slots for your sessions. This tested setup provides three:
 
 ```text
 --slots --parallel 3 --kv-unified --no-cache-idle-slots
 ```
 
-These are **server options**, not Pi options: three slots share one context pool, and idle caches aren’t cleared on every new request. The extension does not change server settings. See the [tested setup](https://github.com/Ryu-CZ/pi-llama-reasoning/blob/main/vision.md#live-multi-slot-setup-and-verification) for details.
+Pass these flags to the **llama.cpp server**. The three slots share one context pool. See the [tested setup](https://github.com/Ryu-CZ/pi-llama-reasoning/blob/main/vision.md#live-multi-slot-setup-and-verification) for details.
 
 - Coordination is local: sessions must share a machine, local cache, server, and model.
 - If no slot is available or inspection fails, requests continue without an assignment and Pi shows a warning.

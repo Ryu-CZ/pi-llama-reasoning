@@ -4,7 +4,7 @@ import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { registerSlotPinning } from "../extensions/lib/slots.ts";
 import { model } from "./helpers/model.mjs";
 
-function fixture() {
+function fixture(settings = {}) {
   const events = createEventBus();
   const handlers = new Map();
   const commands = new Map();
@@ -25,7 +25,7 @@ function fixture() {
     modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "secret" }) },
     ui: { notify: (...args) => notifications.push(args), setStatus: (...args) => statuses.push(args) },
   };
-  registerSlotPinning({ events, on: (event, handler) => handlers.set(event, handler),
+  registerSlotPinning({ events, getSettings: () => settings, on: (event, handler) => handlers.set(event, handler),
     registerCommand: (name, command) => commands.set(name, command) }, leases);
   return { ctx, leases, claims, notifications, statuses, events,
     setEnabled: (enabled) => {
@@ -53,6 +53,30 @@ function router(t, options = {}) {
 }
 
 const payload = () => ({ model: "qwen", messages: [{ role: "user", content: "hello" }], temperature: 0.3 });
+
+test("loads slot status overrides at session start and ignores invalid values", async (t) => {
+  router(t);
+  const f = fixture({ piLlamaReasoning: { slotStatus: { pinned: "Assigned slot", allBusy: null } } });
+  await f.emit("session_start");
+  await f.emit("before_provider_request", payload());
+  assert.deepEqual(f.statuses.at(-1), ["llama-slots", "Assigned slot: 0"]);
+
+  f.leases.assigned = undefined;
+  await f.emit("before_provider_request", payload());
+  assert.deepEqual(f.statuses.at(-1), ["llama-slots", "llama slots: all busy or leased; unpinned"]);
+});
+
+test("hides slot footer messages without disabling pinning or warnings", async (t) => {
+  router(t);
+  const f = fixture({ piLlamaReasoning: { slotStatus: false } });
+  await f.emit("session_start");
+  assert.equal((await f.emit("before_provider_request", payload())).id_slot, 0);
+
+  f.leases.assigned = undefined;
+  await f.emit("before_provider_request", payload());
+  assert.deepEqual(f.statuses, [["llama-slots", undefined]]);
+  assert.deepEqual(f.notifications.at(-1), ["llama slots: all busy or leased; unpinned", "warning"]);
+});
 
 test("slot management can be disabled before startup and re-enabled while idle", async (t) => {
   const calls = router(t);

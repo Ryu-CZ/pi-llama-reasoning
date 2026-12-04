@@ -75,6 +75,10 @@ This coordinates participating extension instances, not arbitrary clients. Other
 
 Use the model-specific router endpoint `GET /v1/slots?model=…`; `/v1/props?model=…` reports `total_slots` and whether the slots endpoint is enabled. Do not enable endpoints, change server settings, or load models just to inspect them. The footer shows the assigned slot or fallback state. Inspection neither allocates nor releases leases.
 
+### Footer settings
+
+The slot module reads `piLlamaReasoning.slotStatus` from Pi’s effective settings at session startup. A settings object can override known message keys with strings. Missing or invalid values use the built-in defaults. Setting `slotStatus` to `false` clears the footer entry and suppresses future footer messages. Warning notifications, slot pinning, and manual inspection remain active.
+
 ### Coordination and lifecycle
 
 Each request discovers the loaded model’s current slot count and state, with a three-second network deadline and Pi’s resolved endpoint, credentials, and headers. Reject malformed or inconsistent reports. Skip newly claimed busy slots; retain an existing assignment even while it is busy. Discovery is independent of reasoning support.

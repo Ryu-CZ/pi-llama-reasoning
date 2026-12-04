@@ -20,16 +20,8 @@ function scopeOf(baseUrl: string, modelId: string): string {
   return createHash("sha256").update(JSON.stringify([url.href, modelId])).digest("hex");
 }
 
-export interface SlotStatusConfig {
-  pinned?: string;
-  unavailable?: string;
-  explicitServer?: string;
-  allBusy?: string;
-  explicitUnavailable?: string;
-  failed?: string;
-}
-
-const DEFAULT_STATUS: Required<SlotStatusConfig> = {
+const SLOT_STATUS_KEY = "llama-slots";
+const DEFAULT_STATUS = {
   pinned: "llama slot",
   unavailable: "llama slots: unavailable; unpinned",
   explicitServer: "llama slots: explicit server selection; unpinned",
@@ -38,8 +30,9 @@ const DEFAULT_STATUS: Required<SlotStatusConfig> = {
   failed: "llama slots: discovery or coordination failed; request unchanged",
 };
 
-export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases(), statusConfig: Partial<SlotStatusConfig> = {}) {
-  const status = { ...DEFAULT_STATUS, ...statusConfig };
+export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases()) {
+  const status = { ...DEFAULT_STATUS };
+  let showSlotStatus = true;
   let epoch = 0;
   let activeModel: string | undefined;
   let pending: AbortController | undefined;
@@ -47,7 +40,19 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases(),
   let enabled = true;
   let currentCtx: ExtensionContext | undefined;
 
-  pi.on("session_start", (_event, ctx) => { currentCtx = ctx; });
+  pi.on("session_start", (_event, ctx) => {
+    currentCtx = ctx;
+    const settings = pi.getSettings?.() as { piLlamaReasoning?: unknown } | undefined;
+    const config = settings?.piLlamaReasoning;
+    const slotStatus = isRecord(config) ? config.slotStatus : undefined;
+    const overrides = isRecord(slotStatus) ? slotStatus : undefined;
+    showSlotStatus = slotStatus !== false;
+    if (!showSlotStatus) ctx.ui.setStatus(SLOT_STATUS_KEY, undefined);
+    for (const key of Object.keys(DEFAULT_STATUS) as (keyof typeof DEFAULT_STATUS)[]) {
+      const value = overrides?.[key];
+      status[key] = typeof value === "string" ? value : DEFAULT_STATUS[key];
+    }
+  });
 
   const unsubscribeControl = pi.events.on("pi-llama-reasoning:set-slot-management", (data) => {
     if (!isRecord(data)) return;
@@ -68,12 +73,12 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases(),
     }
     enabled = data.enabled;
     lastWarning = undefined;
-    currentCtx?.ui.setStatus("llama-slots", undefined);
+    currentCtx?.ui.setStatus(SLOT_STATUS_KEY, undefined);
     reply(true);
   });
 
   function setStatus(ctx: ExtensionContext, message: string, warning = false) {
-    ctx.ui.setStatus("llama-slots", message);
+    if (showSlotStatus) ctx.ui.setStatus(SLOT_STATUS_KEY, message);
     if (warning && lastWarning !== message) ctx.ui.notify(message, "warning");
     lastWarning = warning ? message : undefined;
   }
@@ -87,7 +92,7 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases(),
     } catch {
       ctx.ui.notify("llama slot lease cleanup failed; an old assignment may remain until this process exits.", "warning");
     }
-    ctx.ui.setStatus("llama-slots", undefined);
+    ctx.ui.setStatus(SLOT_STATUS_KEY, undefined);
     lastWarning = undefined;
   }
 

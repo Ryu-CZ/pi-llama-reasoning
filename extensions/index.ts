@@ -3,24 +3,12 @@ import * as discovery from "./lib/discovery.ts";
 import * as reasoning from "./lib/reasoning.ts";
 import { resolveConnection } from "./lib/connection.ts";
 import { registerSlotPinning } from "./lib/slots.ts";
-import { SlotLeases } from "./lib/slot-leases.ts";
 
 // Optional discovery should not hold up startup or prompting for Pi's full request timeout.
 const DISCOVERY_TIMEOUT_MS = 3000;
 
 export default function (pi: ExtensionAPI) {
-  let statusConfig: Record<string, string> = {};
-  pi.on("session_start", () => {
-    try {
-      const settings = pi.getSettings() as { piLlamaReasoning?: { slotStatus?: unknown } };
-      if (typeof settings.piLlamaReasoning?.slotStatus === "object" && settings.piLlamaReasoning.slotStatus !== null) {
-        statusConfig = settings.piLlamaReasoning.slotStatus as Record<string, string>;
-      }
-    } catch {
-      // getSettings may not be available during extension loading
-    }
-  });
-  registerSlotPinning(pi, new SlotLeases(), statusConfig);
+  registerSlotPinning(pi);
   const warnedModelIds = new Set<string>();
   let pendingDiscovery: AbortController | undefined;
 

@@ -43,7 +43,7 @@ Contract:
 - Optional `reply` receives `{ ok, enabled, reason? }` synchronously. `enabled` reports the resulting state. `pi.events.emit()` itself returns nothing; do not await it as an RPC. No reply means the listener is absent or unsupported. Use the callback for a reliable handoff; a bare `{ enabled: false }` is also accepted.
 - Changing state while Pi is busy or slot discovery is pending returns `ok: false, reason: "busy"`. No deferred changes are queued. Retry when idle. Repeating the current state is an acknowledged no-op, including while busy.
 - Invalid object payloads return `invalid-request`; non-object payloads are ignored. A failed lease release returns `cleanup-failed`, keeps management enabled, and exposes no database details. Without a callback, rejected object requests warn when a session context is available.
-- Turning off first releases this instance's lease and clears its slot footer. Subsequent requests skip slot discovery, allocation, and payload rewriting entirely, including explicit slot/cache fields. Reasoning discovery and manual `/llama-slots` inspection remain available. Turning on allocates on the next eligible request, not at the control event.
+- Turning off first releases this instance's lease and clears its slot footer. Subsequent requests skip slot discovery, allocation, and payload rewriting entirely, including explicit slot/cache fields. Reasoning discovery and manual `/slots` inspection remain available. Turning on allocates on the next eligible request, not at the control event.
 - The listener is removed at shutdown. No settings files, server presets, or other sessions are changed. This is not an ownership arbitration protocol: cooperating extensions must agree on one controller. The last accepted setting wins. Stop the external controller before re-enabling ours.
 - Only the agent request hook is affected. Direct model-registry calls do not automatically participate. This does not reserve a server slot or guarantee cache retention.
 
@@ -71,9 +71,9 @@ This coordinates participating extension instances, not arbitrary clients. Other
 
 ### Make slot usage inspectable
 
-`/llama-slots` exposes a read-only tree rooted at the selected model, with each server slot as a child and its counters and local lease as separate leaves. Single-slot and final branches end with `└─`; earlier branches retain `│` indentation. Only formatting changes: discovery and lease operations remain the same. Show slot ID, busy/idle state, context limit, reported prompt/cache counters, and which slots are leased by participating Pi sessions. Keep server observations separate from local lease ownership: llama.cpp’s slot response does not identify the owning Pi session. Label unavailable or stale observations rather than implying a reservation or reporting zero usage.
+`/slots` exposes a read-only tree rooted at the selected model, with each server slot as a child and its counters and local lease as separate leaves. Single-slot and final branches end with `└─`; earlier branches retain `│` indentation. Only formatting changes: discovery and lease operations remain the same. Show slot ID, busy/idle state, context limit, reported prompt/cache counters, and which slots are leased by participating Pi sessions. Keep server observations separate from local lease ownership: llama.cpp’s slot response does not identify the owning Pi session. Label unavailable or stale observations rather than implying a reservation or reporting zero usage.
 
-Use the model-specific router endpoint `GET /slots?model=…`; `/props?model=…` reports `total_slots` and whether the slots endpoint is enabled. Do not enable endpoints, change server settings, or load models just to inspect them. The footer shows the assigned slot or fallback state. Inspection neither allocates nor releases leases.
+Use the model-specific router endpoint `GET /v1/slots?model=…`; `/v1/props?model=…` reports `total_slots` and whether the slots endpoint is enabled. Do not enable endpoints, change server settings, or load models just to inspect them. The footer shows the assigned slot or fallback state. Inspection neither allocates nor releases leases.
 
 ### Coordination and lifecycle
 
@@ -97,12 +97,12 @@ The user subsequently approved configuring the live model for multiple slots wit
 
 Tested the running router at `http://127.0.0.1:7484` with loaded model `Qwen3.8-27B-Q4_K_M`, backed by `Qwen3.8-27B-UD-Q4_K_M.gguf`, on llama.cpp `b12277-7c2653acc`:
 
-- `/props?model=…` reported `total_slots: 1`, `endpoint_slots: true`, and metrics disabled. The running model uses `--parallel 1`, `--kv-unified`, `--cont-batching`, and `--cache-idle-slots`.
-- `/slots?model=…` exposed slot ID, busy state, task ID, context limit, and prompt processing/cache counters without server changes.
+- `/v1/props?model=…` reported `total_slots: 1`, `endpoint_slots: true`, and metrics disabled. The running model uses `--parallel 1`, `--kv-unified`, `--cont-batching`, and `--cache-idle-slots`.
+- `GET /v1/slots?model=…` exposed slot ID, busy state, task ID, context limit, and prompt processing/cache counters without server changes.
 - A 64-output-token chat request through the router accepted `id_slot: 0` and `cache_prompt: true`. Inspection observed slot 0 change from idle to busy and back to idle. The response reported 28 prompt tokens and zero cached tokens.
 - Idle snapshots reported zero processed/cache counters even though a prompt token count remained. These counters must not be presented as total resident KV usage or total RAM prompt-cache occupancy.
 
-After implementation, a real Pi 1.5.2 session loaded this extension and made two short requests to the same live model. Both outgoing requests carried `id_slot: 0` and `cache_prompt: true`; both returned `OK`. Pi reported 690 uncached input tokens on the first request and 691 cache-read tokens with 19 new input tokens on the follow-up. The `/llama-slots` command reported slot 0 idle, its context/prompt counters, and this session’s lease. The session used a temporary cache directory and released its lease at shutdown.
+After implementation, a real Pi 1.5.2 session loaded this extension and made two short requests to the same live model. Both outgoing requests carried `id_slot: 0` and `cache_prompt: true`; both returned `OK`. Pi reported 690 uncached input tokens on the first request and 691 cache-read tokens with 19 new input tokens on the follow-up. The `/slots` command reported slot 0 idle, its context/prompt counters, and this session’s lease. The session used a temporary cache directory and released its lease at shutdown.
 
 These initial checks verified live Pi integration, inspectability, and single-session cache reuse only. No presets or server processes were changed during those checks; generation tests did change slot/cache state.
 
@@ -184,7 +184,7 @@ The extension updates only the active session model. It does not register a prov
 
 ### Discover capabilities through llama.cpp
 
-Check `/models` first. Query `/props?model=…` only when the selected model is reported as loaded; querying an unloaded or sleeping model can load or wake it. A shared router can change state between these requests, so the status check is best-effort.
+Check `/models` first. Query `/v1/props?model=…` only when the selected model is reported as loaded; querying an unloaded or sleeping model can load or wake it. A shared router can change state between these requests, so the status check is best-effort.
 
 Example `/props` fields:
 
@@ -262,7 +262,7 @@ Do not relax override detection just to accept previously enhanced models; that 
 - `extensions/index.ts`: lifecycle hooks, authentication, cancellation, active-model replacement.
 - `extensions/lib/discovery.ts`: HTTP discovery, loaded-status guard, slot validation, endpoint paths.
 - `extensions/lib/connection.ts`: shared resolution of Pi’s endpoint, credentials, and headers.
-- `extensions/lib/slots.ts`: request pinning, lifecycle cleanup, footer state, `/llama-slots` inspection.
+- `extensions/lib/slots.ts`: request pinning, lifecycle cleanup, footer state, `/slots` inspection.
 - `extensions/lib/slot-leases.ts`: atomic cross-process slot ownership and dead-process reclamation.
 - `extensions/lib/reasoning.ts`: pure eligibility checks, capability validation, model transformation.
 - `extensions/lib/records.ts`: shared record guard for untrusted JSON; neither domain module depends on the other.

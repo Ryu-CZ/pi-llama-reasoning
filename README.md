@@ -43,7 +43,7 @@ Native efforts use Pi’s thinking token budgets. Explicit reasoning, budget, sa
 
 A server slot can retain a session’s cached conversation between turns. Assignments are automatic when slots are available; no extra Pi setup is needed.
 
-Run `/llama-slots` to inspect slots, busy/idle state, counters, and local session assignments. The footer shows your slot or why it has no assignment.
+Run `/slots` to inspect slots, busy/idle state, counters, and local session assignments. The footer shows your slot or why it has no assignment.
 
 Example output (illustrative values; missing counters appear as `?`):
 

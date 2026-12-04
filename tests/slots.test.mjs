@@ -34,7 +34,7 @@ function fixture() {
       return result;
     },
     emit: (event, payload) => handlers.get(event)({ payload }, ctx),
-    inspect: () => commands.get("llama-slots").handler("", ctx) };
+    inspect: () => commands.get("slots").handler("", ctx) };
 }
 
 function router(t, options = {}) {

@@ -143,7 +143,7 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
     }
   });
 
-  pi.registerCommand("llama-slots", {
+  pi.registerCommand("slots", {
     description: "Inspect llama.cpp slots and local Pi session leases (read-only)",
     handler: async (_args, ctx) => {
       if (!isLlamaChat(ctx)) {

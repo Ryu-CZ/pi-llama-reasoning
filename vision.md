@@ -341,6 +341,12 @@ The dead-code/test audit found no unused source exports or obsolete tests. Retai
 - Documented the all-or-nothing label check in `withReasoningEfforts()`: require `supports_reasoning_effort: true` and a nonempty list containing only Pi-supported effort labels. A mixed list such as `["low", "custom"]` rejects the enhancement, not just the custom entry. Existing malformed-report tests cover this fallback.
 - Removed the obsolete budget footer from `media/preview.png` with a bottom crop (1600×900 → 1600×800). Visually checked that the model/version caption and selector comparison remain intact. Removed the historical disclaimer from its README alt text; budget behavior is described in the text, not the image.
 
+## Planned features
+
+### Refresh stale cached context windows
+
+Pi persists discovered models (including classifier entries) to `~/.pi/agent/models-store.json` with a cached `contextWindow`. When the llama.cpp router's `--ctx-size` for a model changes (for example, cutting Kev-4B-Artemis from 16384 to 8192 via its preset and reloading), the store keeps the old value until a full catalog refresh republishes it; observed 2026-12-04: live `meta.n_ctx` was 8192 while the store still held 16384. Runtime behaviour is unaffected because `contextWindowOf()` prefers the live `meta.n_ctx` for loaded models, but the persisted cache is misleading and survives as a fallback. Candidate fix: on catalog refresh, detect a mismatch between the stored `contextWindow` and the router-reported context (loaded `meta.n_ctx`, or `--ctx-size` from status args) and republish the corrected entry; keep user overrides intact. Verification: change a preset ctx-size, reload the router, refresh Pi's catalog, and confirm the store entry matches the new value.
+
 ## Next evidence needed
 
 - Live generation with each supported effort and off mode.

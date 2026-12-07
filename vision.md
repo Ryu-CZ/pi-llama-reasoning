@@ -204,7 +204,7 @@ Example `/props` fields:
 
 This is a llama.cpp-specific interface, not an OpenAI standard. llama.cpp infers efforts by probing template rendering with `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Identical renders may collapse aliases; custom names may be missed.
 
-Only expose recognized, reported efforts. Do not invent aliases such as `high` → `xhigh`. Missing, empty, or unrecognized lists leave Pi’s model unchanged.
+Only expose recognized, reported efforts. Interpret the server's explicit `none` as Pi's `off`; do not invent aliases such as `high` → `xhigh`. Missing, empty, or unrecognized lists leave Pi’s model unchanged.
 
 ### Reuse Pi’s serializer
 
@@ -246,8 +246,8 @@ This also means the extension cannot distinguish an explicit reasoning disable f
 ### Bound discovery and discard stale results
 
 - Discover at session start and model selection.
-- Reapply before a prompt when the active model has been replaced with a fresh catalog entry.
-- Enhanced models use `chat-template`, so the candidate guard skips them; do not query on every request.
+- Reapply before a prompt when the active model has been replaced with a fresh catalog entry. A loaded model that reports no supported efforts is retried after a short cooldown; unloaded results are not cached.
+- Enhanced models use `chat-template`, so the candidate guard skips them. If reasoning discovery fetched props before a prompt, the first slot probe can reuse them for the same endpoint, model, and headers. The slot probe still checks loaded status and fetches fresh slot state.
 - Use Pi’s resolved endpoint and credentials, including custom headers.
 - Bound discovery with a three-second timeout; cancel on model changes or shutdown.
 - Discard results if the active model changed while discovery was running.
@@ -346,7 +346,7 @@ The dead-code/test audit found no unused source exports or obsolete tests. Retai
 - Release 0.1.3 contained discovery-timeout code-quality changes without behavior changes. Its changelog now states only that there were no user-facing changes; the implementation notes belong here.
 
 - Verified the usage command against pinned Pi 1.5.2: `handleThinkingCommand()` calls `showThinkingSelector()` when `/thinking` has no argument. README names the existing built-in command; no extension command or runtime behavior changed.
-- Documented the all-or-nothing label check in `withReasoningEfforts()`: require `supports_reasoning_effort: true` and a nonempty list containing only Pi-supported effort labels. A mixed list such as `["low", "custom"]` rejects the enhancement, not just the custom entry. Existing malformed-report tests cover this fallback.
+- Documented the all-or-nothing label check in `withReasoningEfforts()`: require `supports_reasoning_effort: true` and a nonempty list containing only Pi-supported effort labels. A mixed list such as `["low", "custom"]` rejects the enhancement, not just the custom entry. The native `none` value is recognized separately from positive efforts. Existing malformed-report tests cover this fallback.
 - Removed the obsolete budget footer from `media/preview.png` with a bottom crop (1600×900 → 1600×800). Visually checked that the model/version caption and selector comparison remain intact. Removed the historical disclaimer from its README alt text; budget behavior is described in the text, not the image.
 
 ## Next evidence needed

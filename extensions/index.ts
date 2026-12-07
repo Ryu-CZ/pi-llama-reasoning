@@ -7,9 +7,24 @@ import { registerSlotPinning } from "./lib/slots.ts";
 
 // Optional discovery should not hold up startup or prompting for Pi's full request timeout.
 const DISCOVERY_TIMEOUT_MS = 3000;
+const UNSUPPORTED_RETRY_MS = 5000;
+
+function connectionKey(baseUrl: string, modelId: string, headers: HeadersInit) {
+  return JSON.stringify([baseUrl, modelId, [...new Headers(headers)]]);
+}
 
 export default function (pi: ExtensionAPI) {
-  registerSlotPinning(pi);
+  let slotProps: { key: string; value: unknown; expires: number } | undefined;
+  let unsupported: { model: ModelSelectEvent["model"]; retryAfter: number } | undefined;
+  registerSlotPinning(pi, undefined, (baseUrl, modelId, headers, signal) => {
+    const snapshot = slotProps;
+    slotProps = undefined;
+    const prior = snapshot && snapshot.expires > Date.now() && snapshot.key === connectionKey(baseUrl, modelId, headers)
+      ? snapshot.value
+      : undefined;
+    // Keep the loaded-status guard; only reuse the props from before this prompt.
+    return discovery.fetchLoadedModelProps(baseUrl, modelId, headers, signal, prior);
+  });
   const warnedModelIds = new Set<string>();
   let pendingDiscovery: AbortController | undefined;
   const applyingCatalogModels = new WeakSet<ModelSelectEvent["model"]>();
@@ -32,10 +47,12 @@ export default function (pi: ExtensionAPI) {
     return false;
   }
 
-  async function refreshReasoningEfforts(ctx: ExtensionContext) {
+  async function refreshReasoningEfforts(ctx: ExtensionContext, beforePrompt = false) {
     pendingDiscovery?.abort();
+    slotProps = undefined;
     const model = ctx.model;
     if (!model || !reasoning.isAutomaticCandidate(model, true)) return;
+    if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
     if (!model.reasoning) {
       // Pi copies models with overrides, even when reasoning: false matches the catalog value.
       if (!isNativeCatalogModel(ctx, model)) return;
@@ -51,9 +68,19 @@ export default function (pi: ExtensionAPI) {
       const connection = await resolveConnection(ctx, signal);
       if (!connection || signal.aborted) return;
       const props = await discovery.fetchLoadedModelProps(connection.baseUrl, model.id, connection.headers, signal);
-      if (signal.aborted || ctx.model !== model) return;
+      if (signal.aborted || ctx.model !== model || props === undefined) return;
+      if (beforePrompt) {
+        slotProps = {
+          key: connectionKey(connection.baseUrl, model.id, connection.headers),
+          value: props,
+          expires: Date.now() + DISCOVERY_TIMEOUT_MS,
+        };
+      }
       const enhancedModel = reasoning.withReasoningEfforts(model, props, true);
-      if (!enhancedModel) return;
+      if (!enhancedModel) {
+        unsupported = { model, retryAfter: Date.now() + UNSUPPORTED_RETRY_MS };
+        return;
+      }
 
       const currentLevel = pi.getThinkingLevel();
       const settings = pi.getSettings();
@@ -97,12 +124,16 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("model_select", async (event, ctx) => {
     if (event.model && applyingCatalogModels.has(event.model)) return;
+    slotProps = undefined;
+    unsupported = undefined;
     if (event.source === "set") await refreshSelectedModel(ctx, event.model);
     await refreshReasoningEfforts(ctx);
   });
   // /llama or another extension may replace the active model with a fresh catalog entry.
-  pi.on("before_agent_start", async (_event, ctx) => refreshReasoningEfforts(ctx));
+  pi.on("before_agent_start", async (_event, ctx) => refreshReasoningEfforts(ctx, true));
   pi.on("session_shutdown", () => {
+    slotProps = undefined;
+    unsupported = undefined;
     pendingDiscovery?.abort();
     pendingDiscovery = undefined;
   });

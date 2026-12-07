@@ -287,6 +287,27 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.equal(lastCompletionPayload().chat_template_kwargs?.reasoning_effort, undefined);
   });
 
+  await t.test("reuses unsupported effort discovery without skipping fresh slot status checks", async (t) => {
+    const active = session.model;
+    t.after(async () => {
+      serverProps = props;
+      exposeSlots = false;
+      await session.setModel(active);
+    });
+    serverProps = {};
+    exposeSlots = true;
+    await session.setModel(enhanced);
+    await session.setModel(original);
+    for (let i = 0; i < 2; i++) {
+      const before = requests.length;
+      await session.prompt("Use slot pinning without native efforts.");
+      const probes = requests.slice(before);
+      assert.equal(probes.filter(({ path }) => path === "/props?model=qwen").length, 1);
+      assert.equal(probes.filter(({ path }) => path === "/models").length, i === 0 ? 2 : 1);
+      assert.equal(lastCompletionPayload().id_slot, 0);
+    }
+  });
+
   await t.test("autoloads on generation, then discovers efforts and pins once loaded", async () => {
     const entry = catalog.data[0];
     entry.source = "preset"; // Older supported Pi versions only autoload presets.

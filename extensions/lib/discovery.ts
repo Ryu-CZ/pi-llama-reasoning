@@ -22,8 +22,9 @@ export async function fetchLoadedModelSlots(
   modelId: string,
   headers: HeadersInit,
   signal: AbortSignal,
+  readProps = fetchLoadedModelProps,
 ): Promise<SlotSnapshot[] | undefined> {
-  const props = await fetchLoadedModelProps(baseUrl, modelId, headers, signal);
+  const props = await readProps(baseUrl, modelId, headers, signal);
   if (!isRecord(props) || props.endpoint_slots !== true || !Number.isSafeInteger(props.total_slots) ||
       (props.total_slots as number) < 1) return undefined;
   const url = new URL(`${serverRoot(baseUrl)}/slots`);
@@ -50,6 +51,7 @@ export async function fetchLoadedModelProps(
   modelId: string,
   headers: HeadersInit,
   signal: AbortSignal,
+  priorProps?: unknown,
 ): Promise<unknown> {
   const root = serverRoot(baseUrl);
   const get = async (url: URL) => {
@@ -62,6 +64,7 @@ export async function fetchLoadedModelProps(
   const model = catalog.data.find((entry: unknown) => isRecord(entry) && entry.id === modelId);
   // Querying /props can load an unloaded model or wake a sleeping one.
   if (!isRecord(model) || !isRecord(model.status) || model.status.value !== "loaded") return undefined;
+  if (priorProps !== undefined) return priorProps;
   const url = new URL(`${root}/props`);
   url.searchParams.set("model", modelId);
   return get(url);

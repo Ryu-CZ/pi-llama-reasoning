@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveConnection } from "./connection.ts";
-import { fetchLoadedModelSlots, serverRoot } from "./discovery.ts";
+import { fetchLoadedModelProps, fetchLoadedModelSlots, serverRoot } from "./discovery.ts";
 import { isRecord } from "./records.ts";
 import { SlotLeases } from "./slot-leases.ts";
 
@@ -30,7 +30,11 @@ const DEFAULT_STATUS = {
   failed: "llama slots: discovery or coordination failed; request unchanged",
 };
 
-export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases()) {
+export function registerSlotPinning(
+  pi: ExtensionAPI,
+  leases = new SlotLeases(),
+  readRequestProps = fetchLoadedModelProps,
+) {
   const status = { ...DEFAULT_STATUS };
   let showSlotStatus = true;
   let epoch = 0;
@@ -128,12 +132,12 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
     }
   });
 
-  async function inspect(ctx: ExtensionContext, signal: AbortSignal) {
+  async function inspect(ctx: ExtensionContext, signal: AbortSignal, readProps = fetchLoadedModelProps) {
     const model = ctx.model;
     if (!model || !isLlamaChat(ctx)) return undefined;
     const connection = await resolveConnection(ctx, signal);
     if (!connection || signal.aborted) return undefined;
-    const slots = await fetchLoadedModelSlots(connection.baseUrl, model.id, connection.headers, signal);
+    const slots = await fetchLoadedModelSlots(connection.baseUrl, model.id, connection.headers, signal, readProps);
     if (!slots) return undefined;
     return { slots, scope: scopeOf(connection.baseUrl, model.id) };
   }
@@ -150,7 +154,7 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
     if (ctx.signal) signals.push(ctx.signal);
     const signal = AbortSignal.any(signals);
     try {
-      const inspected = await inspect(ctx, signal);
+      const inspected = await inspect(ctx, signal, readRequestProps);
       if (signal.aborted || currentEpoch !== epoch || activeModel !== modelKey(ctx)) return;
       if (!inspected) {
         leases.release();

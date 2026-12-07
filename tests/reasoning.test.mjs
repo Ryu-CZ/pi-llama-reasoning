@@ -64,7 +64,7 @@ test("missing, malformed, unsupported or custom effort reports fall back unchang
   for (const value of [
     undefined, null, [], {},
     { chat_template_caps: { supports_reasoning_effort: false, reasoning_effort_levels: ["low"] } },
-    ...[null, "low", [], ["custom"], ["low", "custom"], [null]].map((levels) => ({
+    ...[null, "low", [], ["none"], ["custom"], ["low", "custom"], [null]].map((levels) => ({
       chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: levels },
     })),
   ]) assert.equal(withReasoningEfforts(model(), value), undefined);

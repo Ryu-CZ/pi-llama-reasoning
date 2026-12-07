@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep native `/thinking` levels available when llama.cpp reports an `off` option, and send it when selected.
+
 ## [0.4.1] - 2026-12-07
 
 ### Fixed

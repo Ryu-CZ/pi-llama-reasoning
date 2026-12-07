@@ -30,9 +30,10 @@ export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnr
   const caps = props.chat_template_caps;
   if (!isRecord(caps) || caps.supports_reasoning_effort !== true) return undefined;
   const reported = caps.reasoning_effort_levels;
-  if (!Array.isArray(reported) || reported.length === 0) return undefined;
-  // Pi's selector cannot represent arbitrary template-specific names.
-  if (reported.some((value) => !EFFORTS.includes(value))) return undefined;
+  if (!Array.isArray(reported) || !reported.some((value) => EFFORTS.includes(value))) return undefined;
+  // llama.cpp reports "none" as an explicit off value, not an effort budget.
+  if (reported.some((value) => value !== "none" && !EFFORTS.includes(value))) return undefined;
+  const hasNativeOff = reported.includes("none");
 
   const thinkingLevelMap: NonNullable<ChatModel["thinkingLevelMap"]> = {
     off: null,
@@ -47,9 +48,9 @@ export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnr
     if (reported.includes(effort)) thinkingLevelMap[effort] = effort;
   }
 
-  // Preserve Pi's existing toggle; an effort list alone does not establish off support.
   const hasToggle = model.reasoning && model.compat?.thinkingFormat === "qwen-chat-template";
-  if (hasToggle) thinkingLevelMap.off = "off";
+  if (hasNativeOff) thinkingLevelMap.off = "none";
+  else if (hasToggle) thinkingLevelMap.off = "off";
 
   return {
     ...model,
@@ -64,9 +65,9 @@ export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnr
       supportsReasoningEffort: false,
       thinkingFormat: "chat-template",
       chatTemplateKwargs: {
-        ...(hasToggle ? { enable_thinking: { $var: "thinking.enabled" as const } } : {}),
+        ...(hasToggle || hasNativeOff ? { enable_thinking: { $var: "thinking.enabled" as const } } : {}),
         ...(hasToggle || caps.supports_preserve_reasoning === true ? { preserve_thinking: true } : {}),
-        reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+        reasoning_effort: { $var: "thinking.effort", omitWhenOff: !hasNativeOff },
       },
     },
   };

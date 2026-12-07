@@ -228,10 +228,10 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
       return rm(modelsPath, { force: true });
     });
     catalog.data.push({ ...catalog.data[0], id: "inkling" });
-    const levels = ["minimal", "low", "medium", "high", "max"];
+    const levels = ["off", "minimal", "low", "medium", "high", "max"];
     serverTemplate = "{{ reasoning_effort }}";
     serverProps = { chat_template_caps: {
-      supports_reasoning_effort: true, reasoning_effort_levels: levels, supports_preserve_reasoning: true,
+      supports_reasoning_effort: true, reasoning_effort_levels: ["none", ...levels.slice(1)], supports_preserve_reasoning: true,
     } };
     const refreshCatalog = async () => {
       assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
@@ -247,8 +247,14 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     await session.prompt("Use the maximum effort.");
     assert.equal(session.getLastAssistantText(), "Hello.");
     assert.deepEqual(lastCompletionPayload().chat_template_kwargs, {
-      preserve_thinking: true, reasoning_effort: "max",
+      enable_thinking: true, preserve_thinking: true, reasoning_effort: "max",
     });
+    session.setThinkingLevel("off");
+    await session.prompt("Disable reasoning.");
+    assert.deepEqual(lastCompletionPayload().chat_template_kwargs, {
+      enable_thinking: false, preserve_thinking: true, reasoning_effort: "none",
+    });
+    assert.equal(lastCompletionPayload().thinking_budget_tokens, undefined);
 
     await writeFile(modelsPath, JSON.stringify({ providers: { "llama.cpp": { modelOverrides: {
       inkling: { reasoning: false },

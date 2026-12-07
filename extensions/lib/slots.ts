@@ -36,6 +36,8 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
   let epoch = 0;
   let activeModel: string | undefined;
   let pending: AbortController | undefined;
+  let pinnedThisRun = false;
+  let releaseOnSettle = false;
   let lastWarning: string | undefined;
   let enabled = true;
   let currentCtx: ExtensionContext | undefined;
@@ -83,26 +85,41 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
     lastWarning = warning ? message : undefined;
   }
 
-  function release(ctx: ExtensionContext) {
+  function invalidateDiscovery(ctx: ExtensionContext) {
     epoch++;
     pending?.abort();
     pending = undefined;
+    ctx.ui.setStatus(SLOT_STATUS_KEY, undefined);
+    lastWarning = undefined;
+  }
+
+  function release(ctx: ExtensionContext) {
     try {
       leases.release();
     } catch {
       ctx.ui.notify("llama slot lease cleanup failed; an old assignment may remain until this process exits.", "warning");
     }
-    ctx.ui.setStatus(SLOT_STATUS_KEY, undefined);
-    lastWarning = undefined;
   }
 
   pi.on("model_select", (_event, ctx) => {
     const key = modelKey(ctx);
-    if (activeModel !== key) release(ctx);
+    if (activeModel === key) return;
     activeModel = key;
+    invalidateDiscovery(ctx);
+    // Later payload hooks can still be holding the pin before the provider dispatches it.
+    if (pinnedThisRun) releaseOnSettle = true;
+    else release(ctx);
+  });
+  pi.on("agent_settled", (_event, ctx) => {
+    // Unlike agent_end, this follows retries and continuations, including aborted runs.
+    pinnedThisRun = false;
+    if (!releaseOnSettle) return;
+    releaseOnSettle = false;
+    release(ctx);
   });
   pi.on("session_shutdown", (_event, ctx) => {
     unsubscribeControl();
+    invalidateDiscovery(ctx);
     release(ctx);
     try {
       leases.close();
@@ -122,7 +139,8 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
   }
 
   pi.on("before_provider_request", async (event, ctx) => {
-    if (!enabled || !isLlamaChat(ctx) || !isRecord(event.payload) || event.payload.model !== ctx.model?.id ||
+    // A continuation after model_select must not replace the old run's lease before settlement.
+    if (!enabled || releaseOnSettle || !isLlamaChat(ctx) || !isRecord(event.payload) || event.payload.model !== ctx.model?.id ||
         !Array.isArray(event.payload.messages)) return;
     activeModel = modelKey(ctx);
     const currentEpoch = epoch;
@@ -154,6 +172,7 @@ export function registerSlotPinning(pi: ExtensionAPI, leases = new SlotLeases())
         setStatus(ctx, explicit === undefined ? status.allBusy : status.explicitUnavailable, true);
         return;
       }
+      pinnedThisRun = true;
       setStatus(ctx, `${status.pinned}: ${slot}${event.payload.cache_prompt === false ? " (cache disabled)" : ""}`);
       return { ...event.payload, id_slot: explicit === undefined ? slot : explicit,
         cache_prompt: event.payload.cache_prompt === undefined ? true : event.payload.cache_prompt };

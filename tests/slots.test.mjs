@@ -251,18 +251,32 @@ test("model changes and shutdown discard in-flight results and release leases", 
   const started = new Promise((resolve) => { ready = resolve; });
   let finish;
   const waiting = new Promise((resolve) => { finish = resolve; });
-  t.mock.method(globalThis, "fetch", async () => { ready(); await waiting; return Response.json({}); });
+  t.mock.method(globalThis, "fetch", async (_url, { signal }) => { ready(signal); await waiting; return Response.json({}); });
   const f = fixture();
   const pending = f.emit("before_provider_request", payload());
-  await started;
+  const signal = await started;
   f.ctx.model = model({ id: "other" });
   await f.emit("model_select");
+  assert.equal(signal.aborted, true);
   await f.emit("session_shutdown");
   finish();
   assert.equal(await pending, undefined);
   assert.equal(f.claims.length, 0);
   assert.equal(f.leases.closed, true);
   assert.equal(f.leases.released, 2);
+});
+
+test("a continuation cannot replace a model's pin before the run settles", async (t) => {
+  const calls = router(t);
+  const f = fixture();
+  assert.equal((await f.emit("before_provider_request", payload())).id_slot, 0);
+  f.ctx.model = model({ id: "other" });
+  await f.emit("model_select");
+  assert.equal(await f.emit("before_provider_request", { ...payload(), model: "other" }), undefined);
+  assert.equal(calls.length, 3, "no new discovery while the old lease is reserved");
+  assert.equal(f.leases.released, 0);
+  await f.emit("agent_settled");
+  assert.equal(f.leases.released, 1);
 });
 
 test("the discovery deadline also bounds credential lookup", async (t) => {

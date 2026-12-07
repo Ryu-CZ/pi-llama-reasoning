@@ -235,7 +235,7 @@ llama.cpp merges these kwargs over server defaults. Reasoning forwarding needs n
 - Enable Pi’s existing budget serializer rather than defining another effort-to-budget map. Pi 1.5.2 uses 1024 / 2048 / 8192 / 16384 for minimal / low / medium / high; xhigh and max share high’s budget. Custom `thinkingBudgets` are honored. Pi clamps the budget to reserve 1024 answer tokens under the output ceiling; if no positive budget remains, Pi omits the field.
 - A per-request `thinking_budget_tokens` value overrides llama.cpp’s `--reasoning-budget` default; it is not bounded by that default. Total output and context limits still apply.
 - Explicit budget fields, legacy `supportsThinkingTokenBudget` flags (including false), and per-level sampling overrides remain untouched. Pi merges sampling parameters last, so explicit request-body budget values win.
-- An effort list does not establish support for disabling thinking. Preserve Pi’s existing toggle; do not add a new one based on the list alone.
+- Preserve Pi’s existing toggle. When llama.cpp explicitly reports `none`, expose it as Pi’s `off` and send `reasoning_effort: "none"` and `enable_thinking: false`. Do not infer off support from other effort names.
 
 ### Preserve explicit configuration
 
@@ -263,7 +263,7 @@ The loader integration test changes the router's reported context size, calls `s
 
 An explicit `model_select` also refreshes the llama.cpp catalog when the selected model is an untouched native entry. Pi exposes provider-wide refresh, so this reuses that API. If the selection is still current, apply the refreshed entry and run reasoning discovery against it. Pi can skip the event when reselecting the same model. Models with overrides keep their selected metadata.
 
-Do not relax override detection just to accept previously enhanced models; that risks overwriting real user configuration.
+Do not relax override detection just to accept previously enhanced models; that risks overwriting real user configuration. On same-ID reselection, Pi does not emit `model_select`; reasoning discovery resumes before the next prompt. Once the native map is available, restore the configured preference if the active level still matches its stock fallback. A different effective level takes precedence.
 
 ## Code map
 

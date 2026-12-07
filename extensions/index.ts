@@ -1,3 +1,4 @@
+import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext, ModelSelectEvent } from "@earendil-works/pi-coding-agent";
 import * as discovery from "./lib/discovery.ts";
 import * as reasoning from "./lib/reasoning.ts";
@@ -54,8 +55,14 @@ export default function (pi: ExtensionAPI) {
       const enhancedModel = reasoning.withReasoningEfforts(model, props, true);
       if (!enhancedModel) return;
 
-      const thinkingLevel = pi.getThinkingLevel();
-      if (await pi.setModel(enhancedModel)) pi.setThinkingLevel(thinkingLevel);
+      const currentLevel = pi.getThinkingLevel();
+      const settings = pi.getSettings();
+      const preferredLevel = settings.modelThinkingLevels?.[`${model.provider}/${model.id}`] ?? settings.defaultThinkingLevel;
+      // Pi clamps settings against the stock model before this hook can discover native efforts.
+      const level = preferredLevel && currentLevel === clampThinkingLevel(model, preferredLevel)
+        ? preferredLevel
+        : currentLevel;
+      if (await pi.setModel(enhancedModel) && ctx.model === enhancedModel) pi.setThinkingLevel(level);
     } catch {
       if (!controller.signal.aborted && !ctx.signal?.aborted && !warnedModelIds.has(model.id)) {
         warnedModelIds.add(model.id);

@@ -21,6 +21,7 @@ function fixture(original = model()) {
     registerCommand() {},
     getThinkingLevel: () => level,
     setThinkingLevel: (value) => { level = value; },
+    getSettings: () => ({}),
     setModel: async (next) => {
       replacements.push(next);
       ctx.model = next;

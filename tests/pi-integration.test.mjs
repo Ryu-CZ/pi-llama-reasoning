@@ -113,9 +113,12 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     },
   };
   ({ session } = await createAgentSession({
-    cwd: dir, agentDir: dir, model: original, thinkingLevel: "medium", modelRuntime: runtime,
+    cwd: dir, agentDir: dir, model: original, modelRuntime: runtime,
     resourceLoader, noTools: true, sessionManager: SessionManager.inMemory(dir),
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
+    settingsManager: SettingsManager.inMemory({
+      modelThinkingLevels: { "llama.cpp/qwen": "xhigh" },
+      compaction: { enabled: false }, retry: { enabled: false },
+    }),
   }));
   const errors = [];
   await session.bindExtensions({ onError: (error) => errors.push(error) });
@@ -125,7 +128,9 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     return requests.findLast((request) => request.path === "/v1/chat/completions").body;
   }
 
-  await t.test("discovers native efforts without replacing the provider or catalog", () => {
+  await t.test("discovers native efforts without replacing the provider or catalog", (t) => {
+    t.after(() => session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen"));
+    assert.equal(session.thinkingLevel, "xhigh");
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
     assert.equal(runtime.getProvider("llama.cpp"), providerBefore);
     assert.equal(runtime.getModel("llama.cpp", "qwen"), original);
@@ -188,6 +193,22 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.equal(runtime.getModel("llama.cpp", "qwen").contextWindow, 8192);
     assert.equal(session.model, active);
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
+  });
+
+  await t.test("recovers a configured native effort after same-model reselection", async (t) => {
+    session.settingsManager.setModelThinkingLevel("llama.cpp", "qwen", "xhigh");
+    t.after(() => session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen"));
+    // Pi clamps this selection to the stock map and skips model_select for the same ID.
+    await session.setModel(runtime.getModel("llama.cpp", "qwen"));
+    assert.equal(session.thinkingLevel, "medium");
+    await session.prompt("Use my configured reasoning level.");
+    assert.equal(lastCompletionPayload().chat_template_kwargs.reasoning_effort, "xhigh");
+
+    // An effective off choice differs from the clamp and should survive rediscovery.
+    await session.setModel(runtime.getModel("llama.cpp", "qwen"));
+    session.setThinkingLevel("off");
+    await session.prompt("Turn off reasoning for this prompt.");
+    assert.equal(lastCompletionPayload().chat_template_kwargs.enable_thinking, false);
   });
 
   await t.test("preserves explicit per-level request budget overrides", async (t) => {

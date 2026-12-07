@@ -19,7 +19,7 @@ interface OwnedLease extends Lease {
 
 // Existing cache paths are trusted; use a private local user cache in one host/PID namespace.
 export class SlotLeases {
-  private readonly owner = randomUUID();
+  private owner = randomUUID();
   private readonly dbPath: string;
   private db: DatabaseSync | undefined;
 
@@ -72,9 +72,20 @@ export class SlotLeases {
     if (!db) return;
     try {
       this.release();
+    } catch (error) {
+      if (isWriteContention(error)) {
+        const retiredOwner = this.owner;
+        // Transfer the connection to bounded cleanup. Reopening this instance gets a new owner.
+        this.owner = randomUUID();
+        this.db = undefined;
+        retryRetiredCleanup(db, retiredOwner);
+      }
+      throw error;
     } finally {
-      db.close();
-      this.db = undefined;
+      if (this.db === db) {
+        db.close();
+        this.db = undefined;
+      }
     }
   }
 
@@ -123,6 +134,34 @@ export class SlotLeases {
       throw error;
     }
   }
+}
+
+function isWriteContention(error: unknown): boolean {
+  const code = (error as { errcode?: number } | null)?.errcode;
+  if (code === undefined) return false;
+  const primaryCode = code & 0xff;
+  return primaryCode === 5 || primaryCode === 6; // SQLITE_BUSY / SQLITE_LOCKED, including extended codes.
+}
+
+function retryRetiredCleanup(db: DatabaseSync, owner: string): void {
+  let attempts = 10;
+  function retry() {
+    try {
+      // Do not block Pi's event loop waiting for another runtime's write lock.
+      db.exec("PRAGMA busy_timeout = 0");
+      db.prepare("DELETE FROM leases WHERE owner = ?").run(owner);
+    } catch (error) {
+      if (isWriteContention(error) && --attempts > 0) {
+        schedule();
+        return;
+      }
+    }
+    db.close();
+  }
+  function schedule() {
+    setTimeout(retry, 100).unref();
+  }
+  schedule();
 }
 
 // PID reuse is deliberately conservative: a live PID keeps its lease, even if reused.

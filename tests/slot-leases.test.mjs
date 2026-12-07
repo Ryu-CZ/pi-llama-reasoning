@@ -247,6 +247,32 @@ test("write contention fails within one second and recovers after unlocking", { 
   assert.deepEqual(unopened.list("scope"), [{ slotId: 1, sessionId: "new", pid: process.pid }]);
 });
 
+test("cleanup after a contended close removes only the retired runtime's row", { timeout: 5000 }, async (t) => {
+  const path = fixture(t);
+  const retired = manager(t, path);
+  const live = manager(t, path);
+  assert.equal(retired.acquire("scope", "same-session", [0], []), 0);
+  assert.equal(live.acquire("scope", "same-session", [1], []), 1);
+  const { DatabaseSync } = await import("node:sqlite");
+  const locker = new DatabaseSync(path);
+  try {
+    locker.exec("BEGIN IMMEDIATE");
+    assert.throws(() => retired.release(), /database is locked/);
+    assert.throws(() => retired.close(), /database is locked/);
+    assert.deepEqual(live.list("scope").map(({ slotId }) => slotId), [0, 1]);
+    // Keep the lock across the first background attempt too.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  } finally {
+    locker.close();
+  }
+  const replacement = manager(t, path);
+  for (let attempt = 0; attempt < 30 && replacement.list("scope").length > 1; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.deepEqual(replacement.list("scope"), [{ slotId: 1, sessionId: "same-session", pid: process.pid }]);
+  assert.equal(replacement.acquire("scope", "same-session", [0], []), 0);
+});
+
 test("failed writes roll back ownership changes and leave the connection usable", async (t) => {
   const path = fixture(t);
   const leases = manager(t, path);

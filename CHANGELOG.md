@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep native `/thinking` levels available when llama.cpp reports an `off` option, and send it when selected.
 - Use your configured thinking level once native levels are discovered, rather than keeping Pi’s initial fallback level.
 - Keep a request’s slot assigned until it finishes, even if you switch models in the meantime.
+- Retry slot cleanup if a temporary lock prevents releasing the slot on reload or shutdown.
 
 ## [0.4.1] - 2026-12-07
 

@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
 ### Fixed
 
-- Refresh llama.cpp catalog metadata on `/reload` and pick up context-size changes when selecting a built-in model with `/model`.
+- `/reload` now refreshes the llama.cpp model list, and `/model` picks up context-size changes when you select a built-in llama.cpp model.
 
 ## [0.4.0] - 2026-12-04
 
@@ -112,7 +114,8 @@ No user-facing changes.
 
 - Correct refresh guidance: restart Pi after template capabilities change; `/reload` retains the active model’s efforts.
 
-[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.1...v0.3.2

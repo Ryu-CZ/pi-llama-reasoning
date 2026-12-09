@@ -99,7 +99,7 @@ The user subsequently approved configuring the live model for multiple slots wit
 
 ### Local inspection and request test
 
-Tested the running router at `http://127.0.0.1:7484` with loaded model `Qwen3.8-27B-Q4_K_M`, backed by `Qwen3.8-27B-UD-Q4_K_M.gguf`, on llama.cpp `b12277-7c2653acc`:
+Tested a local router with loaded model `Qwen3.8-27B-Q4_K_M`, backed by `Qwen3.8-27B-UD-Q4_K_M.gguf`, on llama.cpp `b12277-7c2653acc`:
 
 - `/v1/props?model=…` reported `total_slots: 1`, `endpoint_slots: true`, and metrics disabled. The running model uses `--parallel 1`, `--kv-unified`, `--cont-batching`, and `--cache-idle-slots`.
 - `GET /v1/slots?model=…` exposed slot ID, busy state, task ID, context limit, and prompt processing/cache counters without server changes.
@@ -112,7 +112,7 @@ These initial checks verified live Pi integration, inspectability, and single-se
 
 ### Live multi-slot setup and verification
 
-With explicit user approval, changed only the upstream Unsloth Q4_K_M preset at `/mnt/m2-games/ai/local_model/configs/models-upstream.ini`: `parallel = 2` and `cache-idle-slots = false`. Retained `ctx-size = 122880`, `kv-unified = true`, `cont-batching = true`, `slots = true`, Q8 K/V, and the existing RAM cache budget. Reloaded the preset catalog and this model only; Kev and embeddings stayed loaded. Other model presets and the Turbo backend were untouched.
+With explicit user approval, changed only the tested Q4_K_M preset: `parallel = 2` and `cache-idle-slots = false`. Retained `ctx-size = 122880`, `kv-unified = true`, `cont-batching = true`, `slots = true`, Q8 K/V, and the existing RAM cache budget. Reloaded the preset catalog and this model only; Other models stayed loaded and other presets and backends were untouched.
 
 The first live two-process test failed its cache-reuse assertion with `cache-idle-slots = true`: both processes had stable distinct IDs and ran concurrently, but one follow-up reprocessed all 948 prompt tokens. In this build, starting a task saves and clears other idle slots under unified KV (`server-context.cpp`, `TAG_IDLE_SLOT_CLEAR`), while selecting an explicit empty slot can bypass the RAM prompt-cache restore path. Stable slot selection alone did not solve that interaction. Keep this failed trial in the evidence; do not recommend enabling eager idle-slot clearing for this tested pinning setup.
 
@@ -120,13 +120,13 @@ Disabling eager clearing resolved the observed failure. Two independent Pi 1.5.2
 
 Both slots reported a 122,880-token context limit. The installed source sets `n_ctx_seq = n_ctx` when unified KV is enabled, rather than dividing by the number of sequences. A native `/completion` request on slot 0 evaluated 122,500 synthetic input tokens plus one output token without truncation, taking about 54.8 seconds. Slot 1 was idle with 947 cached tokens at the start. Logs confirmed it was purged when the shared pool filled, and its prompt counter became zero. This verifies near-full-pool use by one active request and reclamation of idle contents, not 122,880 independent tokens per slot. Two concurrently active contexts must fit in the shared pool together.
 
-The two-process Pi test passed again after the large-context check, with the same 927-token cache reuse for both follow-ups. Runtime evidence is saved locally in `/tmp/pi-live-multislot-evidence.json`, `/tmp/pi-live-multislot-idle-cache-failure.json`, and `/tmp/llama-unified-full-context-evidence.json`. Total GPU usage after the large-context test was about 23,651 MiB with 505 MiB free; this is the observed whole-GPU state, not an isolated KV allocation measurement.
+The two-process Pi test passed again after the large-context check, with the same 927-token cache reuse for both follow-ups. Total GPU usage after the large-context test was about 23,651 MiB with 505 MiB free; this is the observed whole-GPU state, not an isolated KV allocation measurement.
 
 ### Current live capacity: three slots
 
 The user subsequently requested three local slots for two subagents plus a possible background memory task; the paid main agent runs remotely and does not consume one. Raised only this model’s `parallel` setting from 2 to 3 and reloaded it, preserving the 122,880-token unified pool and disabled eager idle-slot clearing. All three slots report the full context limit; simultaneously active contexts share the total pool.
 
-A live check with three independent Pi processes observed slots 0/1/2 busy together. All three follow-ups retained their slot and each reused 927 cache-read tokens with 19 fresh tokens. All processes shut down without extension errors. CPU embeddings and Kev remained loaded. Evidence: `/tmp/pi-live-three-slots-evidence.json`. The earlier 122,500-token generation check used two configured slots; with three, full per-slot limits and shared-KV configuration were rechecked, not another near-full-pool generation.
+A live check with three independent Pi processes observed slots 0/1/2 busy together. All three follow-ups retained their slot and each reused 927 cache-read tokens with 19 fresh tokens. All processes shut down without extension errors. Other loaded models were unaffected. The earlier 122,500-token generation check used two configured slots; with three, full per-slot limits and shared-KV configuration were rechecked, not another near-full-pool generation.
 
 ## Preview animation
 
@@ -176,7 +176,7 @@ sequenceDiagram
 
 The injected `compat.chatTemplateKwargs` are metadata for Pi’s existing serializer, not a second HTTP client for generation. The extension also retains the Qwen toggle/preservation behavior where applicable. It enables `compat.thinkingTokenBudgetField: "thinking_budget_tokens"` when neither an explicit budget field nor a legacy budget flag is configured. Pi’s serializer then sends the level’s resolved budget alongside its native effort. It does not change budget settings, sampling, the provider catalog, or persistent settings.
 
-Missing or unsupported capabilities and discovery failures leave the model unchanged. The loaded-status guard is best-effort: a shared router can change state between `/models` and `/props`. Generation in the diagram shows the intended request path; live generation remains unverified.
+Missing or unsupported capabilities and discovery failures leave the model unchanged. The loaded-status guard is best-effort: a shared router can change state between `/models` and `/props`. The request path was verified against a live router with Qwen4; see Verification below.
 
 ## Design decisions
 
@@ -314,7 +314,8 @@ Project setup follows `pi-minimal-footer`: TypeScript under `extensions/`, Node 
 - Node tests, including real Pi integration against a local HTTP fixture: default and custom effort budgets, off mode, output-limit clamping, and explicit budget overrides.
 - Packed extension loaded through Pi’s loader.
 - Read-only discovery against a running llama.cpp router with Qwen3.8-27B reported `low`, `medium`, and `xhigh`.
-- Direct live router requests to Qwen3.8-27B with reasoning budgets 0 and 32 verified absent vs bounded reasoning content. Generation through Pi with the new automatic forwarding remains unverified.
+- Direct live router requests to Qwen3.8-27B with reasoning budgets 0 and 32 verified absent vs bounded reasoning content.
+- Live llama.cpp router, Pi 1.8.0 and the checkout extension: `Qwen4-35B-A3B-UD-IQ4_XS` completed short prompts at all advertised efforts (`low`, `high`, `xhigh`) and at `off`. Pi sent budgets of 2,048 / 16,384 / 16,384 respectively; `off` sent `enable_thinking: false` without an effort or budget. All four requests sent `id_slot: 0` and `cache_prompt: true`. `/slots` showed three slots and identified the session’s lease after generation. The command registry contained `/slots` and the built-in `/llama`, but not `/llama-slots`. No model load states changed.
 
 ## Package discovery experiment
 
@@ -351,7 +352,7 @@ The dead-code/test audit found no unused source exports or obsolete tests. Retai
 
 ## Next evidence needed
 
-- Live generation with each supported effort and off mode.
+- Repeat live effort and off-mode generation on `Qwen3.8-27B-Q4_K_M`; Qwen4 coverage is complete.
 - A safe way to apply refreshed catalog metadata to the active model while preserving user overrides.
 
 ## Documentation boundary

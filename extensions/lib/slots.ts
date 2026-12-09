@@ -198,7 +198,7 @@ export function registerSlotPinning(
         return;
       }
       const { slots, scope } = inspected;
-      // llama.cpp wraps explicit nonnegative IDs modulo its slot count.
+      // Match llama.cpp's modulo mapping for ownership without rewriting the user's explicit ID.
       const requestedSlot = explicit === undefined ? undefined : (explicit as number) % slots.length;
       const slot = leases.acquire(scope, ctx.sessionManager.getSessionId(), slots.map((s) => s.id),
         slots.filter((s) => s.busy).map((s) => s.id), requestedSlot);

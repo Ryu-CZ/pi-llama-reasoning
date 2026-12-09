@@ -19,6 +19,7 @@ export function isAutomaticCandidate(model: Model<Api>, allowUnrecognized = fals
   if (compat?.thinkingFormat && compat.thinkingFormat !== "qwen-chat-template") return false;
   if (compat?.supportsReasoningEffort || compat?.chatTemplateKwargs) return false;
   if (!model.thinkingLevelMap) return true;
+  // Pi supplies the stock Qwen map; a different map may be an explicit user override.
   const entries = Object.entries(model.thinkingLevelMap);
   return entries.length === Object.keys(QWEN_THINKING_MAP).length && entries.every(
     ([key, value]) => Object.hasOwn(QWEN_THINKING_MAP, key) && value === QWEN_THINKING_MAP[key as keyof typeof QWEN_THINKING_MAP],
@@ -31,7 +32,7 @@ export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnr
   if (!isRecord(caps) || caps.supports_reasoning_effort !== true) return undefined;
   const reported = caps.reasoning_effort_levels;
   if (!Array.isArray(reported) || !reported.some((value) => EFFORTS.includes(value))) return undefined;
-  // llama.cpp reports "none" as an explicit off value, not an effort budget.
+  // Do not replace Pi's controls with a partial map if an advertised label cannot be represented.
   if (reported.some((value) => value !== "none" && !EFFORTS.includes(value))) return undefined;
   const hasNativeOff = reported.includes("none");
 

@@ -17,7 +17,7 @@ function thinkingLevelAfterDiscovery(pi: ExtensionAPI, model: ModelSelectEvent["
   const current = pi.getThinkingLevel();
   const settings = pi.getSettings();
   const preferred = settings.modelThinkingLevels?.[`${model.provider}/${model.id}`] ?? settings.defaultThinkingLevel;
-  // Restore the preference only if Pi is still using the fallback it picked for the stock model.
+  // Pi clamps the preference before discovery; a different effective level takes precedence.
   return preferred && current === clampThinkingLevel(model, preferred) ? preferred : current;
 }
 
@@ -26,7 +26,7 @@ export default function (pi: ExtensionAPI) {
   let unsupported: { model: ModelSelectEvent["model"]; retryAfter: number } | undefined;
   registerSlotPinning(pi, {
     readPropsForRequest(baseUrl, modelId, headers, signal) {
-      // Consume the pre-prompt snapshot once, without bypassing the loaded-status guard.
+      // Reusing /props saves a request, but the shared router can unload the model in between.
       const snapshot = slotProps;
       slotProps = undefined;
       const prior = snapshot && snapshot.expires > Date.now() && snapshot.key === connectionKey(baseUrl, modelId, headers)
@@ -52,7 +52,7 @@ export default function (pi: ExtensionAPI) {
       });
       if (!result.aborted && !result.errors.has("llama.cpp")) return true;
     } catch {
-      // A rejected refresh gets the same warning as a reported failure.
+      // Catalog refresh is optional; a router failure must not block reasoning discovery.
     }
     ctx.ui.notify("Could not refresh the llama.cpp model catalog.", "warning");
     return false;
@@ -87,6 +87,7 @@ export default function (pi: ExtensionAPI) {
       }
       const enhancedModel = reasoning.withReasoningEfforts(model, props, true);
       if (!enhancedModel) {
+        // Back off for loaded models with no usable capabilities, not presets waiting to load.
         unsupported = { model, retryAfter: Date.now() + UNSUPPORTED_RETRY_MS };
         return;
       }
@@ -109,6 +110,7 @@ export default function (pi: ExtensionAPI) {
     const refreshed = ctx.modelRegistry.find(model.provider, model.id);
     if (!refreshed || refreshed === model) return;
 
+    // setModel emits model_select; let this handler finish before discovering reasoning on the replacement.
     applyingCatalogModels.add(refreshed);
     try {
       const thinkingLevel = pi.getThinkingLevel();

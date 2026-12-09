@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-09
+
 ### Fixed
 
 - Keep native `/thinking` levels available when llama.cpp reports an `off` option, and send it when selected.
@@ -122,7 +124,8 @@ No user-facing changes.
 
 - Correct refresh guidance: restart Pi after template capabilities change; `/reload` retains the active model’s efforts.
 
-[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.3.2...v0.3.3

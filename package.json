@@ -1,6 +1,6 @@
 {
   "name": "pi-llama-reasoning",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Use native llama.cpp reasoning efforts in Pi’s thinking selector, with matching token budgets and no extra configuration.",
   "type": "module",
   "keywords": [
@@ -25,7 +25,12 @@
     "type": "git",
     "url": "git+https://github.com/Ryu-CZ/pi-llama-reasoning.git"
   },
-  "files": ["CHANGELOG.md", "extensions/", "LICENSE", "README.md"],
+  "files": [
+    "CHANGELOG.md",
+    "extensions/",
+    "LICENSE",
+    "README.md"
+  ],
   "engines": {
     "node": ">=22.19.0"
   },
@@ -47,6 +52,8 @@
   "pi": {
     "image": "https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/pi-preview.gif",
     "video": "https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/preview-animation.mp4",
-    "extensions": ["./extensions/index.ts"]
+    "extensions": [
+      "./extensions/index.ts"
+    ]
   }
 }

@@ -33,7 +33,7 @@ function fixture(original = model()) {
   return {
     ctx, notifications, replacements, events: pi.events,
     get level() { return level; },
-    emit: async (name) => { for (const handler of handlers.get(name) ?? []) await handler({}, ctx); },
+    emit: async (name, event = {}) => { for (const handler of handlers.get(name) ?? []) await handler(event, ctx); },
   };
 }
 
@@ -126,6 +126,60 @@ test("a model switch during discovery discards the stale result", async (t) => {
   release();
   await pending;
   assert.equal(f.replacements.length, 0);
+});
+
+test("a model switch during catalog refresh keeps the newer selection", async (t) => {
+  const calls = mockRouter(t);
+  const f = fixture();
+  const original = f.ctx.model;
+  const refreshed = model({ contextWindow: 65536 });
+  let finishRefresh;
+  let enteredRefresh;
+  const entered = new Promise((resolve) => { enteredRefresh = resolve; });
+  let catalogModel = original;
+  Object.assign(f.ctx.modelRegistry, {
+    getRegisteredNativeProvider: () => ({ getModels: () => [catalogModel] }),
+    find: () => catalogModel,
+    refresh: () => new Promise((resolve) => { finishRefresh = resolve; enteredRefresh(); }),
+  });
+
+  const pending = f.emit("model_select", { source: "set", model: original });
+  await entered;
+  const other = model({ id: "other", provider: "openai" });
+  f.ctx.model = other;
+  await f.emit("model_select", { source: "set", model: other });
+  catalogModel = refreshed;
+  finishRefresh({ aborted: false, errors: new Map() });
+  await pending;
+  assert.equal(f.ctx.model, other);
+  assert.deepEqual(f.replacements, []);
+  assert.deepEqual(calls, []);
+});
+
+test("slot discovery only reuses fresh reasoning props from the same connection", async (t) => {
+  for (const scenario of ["matching", "expired", "different headers"]) {
+    await t.test(scenario, async (t) => {
+      const calls = mockRouter(t);
+      let now = 1000;
+      t.mock.method(Date, "now", () => now);
+      const f = fixture();
+      await f.emit("before_agent_start");
+      assert.equal(f.replacements.length, 1);
+
+      if (scenario === "expired") now += 3000;
+      if (scenario === "different headers") {
+        f.ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: "different" });
+      }
+      const request = { payload: { model: f.ctx.model.id, messages: [] } };
+      await f.emit("before_provider_request", request);
+      const expected = scenario === "matching" ? ["/models", "/props", "/models"] : ["/models", "/props", "/models", "/props"];
+      assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), expected);
+
+      await f.emit("before_provider_request", request);
+      assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), [...expected, "/models", "/props"]);
+      await f.emit("session_shutdown");
+    });
+  }
 });
 
 test("shutdown aborts discovery without applying a model or reporting an error", async (t) => {

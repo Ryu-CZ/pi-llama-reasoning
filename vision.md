@@ -139,7 +139,7 @@ Run `node media/render-preview.mjs` with Node 22+, Chromium, FFmpeg with libx264
 ## Integration overview
 
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Pi["Pi"]
         UI["Pi controls"]
         Client["Built-in llama.cpp client"]
@@ -154,7 +154,7 @@ flowchart TB
     Ext <-->|Read model capabilities and slot state| Router
 ```
 
-The README uses the PNG export at `media/integration-flow.png` so the same diagram works outside GitHub. Regenerate it when this flowchart changes.
+The README uses the PNG export at `media/integration-flow-lr-dark.png` so the same diagram works outside GitHub. Regenerate it when this flowchart changes.
 
 ## Information flow
 

@@ -14,7 +14,7 @@ Extends [Pi](https://pi.dev)’s **built-in llama.cpp client** with native reaso
 
 ## How it works
 
-![Pi integration flow: the built-in llama.cpp client manages models and streams chat; the extension reads model capabilities and slot state, then supplies reasoning options and slot assignments.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/integration-flow.png)
+![Pi integration flow: the built-in llama.cpp client manages models and streams chat; the extension reads model capabilities and slot state, then supplies reasoning options and slot assignments.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/integration-flow-lr-dark.png)
 
 Pi’s built-in client still handles login, model management, and generation. The extension discovers supported levels for the loaded model and pins sessions to separate slots when available.
 

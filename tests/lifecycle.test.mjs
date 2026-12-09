@@ -156,6 +156,36 @@ test("a model switch during catalog refresh keeps the newer selection", async (t
   assert.deepEqual(calls, []);
 });
 
+test("catalog refresh failures warn without blocking reasoning discovery", async (t) => {
+  for (const [name, refresh] of [
+    ["aborted", async () => ({ aborted: true, errors: new Map() })],
+    ["provider error", async () => ({ aborted: false, errors: new Map([["llama.cpp", "private router details"]]) })],
+    ["rejected", async () => { throw new Error("private router details"); }],
+  ]) {
+    await t.test(name, async (t) => {
+      const calls = mockRouter(t);
+      const f = fixture();
+      const original = f.ctx.model;
+      const refreshed = model({ contextWindow: 65536 });
+      let catalogModel = original;
+      Object.assign(f.ctx.modelRegistry, {
+        getRegisteredNativeProvider: () => ({ getModels: () => [catalogModel] }),
+        find: () => catalogModel,
+        refresh: async () => {
+          catalogModel = refreshed;
+          return refresh();
+        },
+      });
+      await f.emit("model_select", { source: "set", model: original });
+      assert.deepEqual(f.notifications, [["Could not refresh the llama.cpp model catalog.", "warning"]]);
+      assert.equal(f.replacements.length, 1);
+      assert.equal(f.ctx.model.contextWindow, original.contextWindow);
+      assert.deepEqual(getSupportedThinkingLevels(f.ctx.model), ["off", "low", "medium", "xhigh"]);
+      assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), ["/models", "/props"]);
+    });
+  }
+});
+
 test("slot discovery only reuses fresh reasoning props from the same connection", async (t) => {
   for (const scenario of ["matching", "expired", "different headers"]) {
     await t.test(scenario, async (t) => {

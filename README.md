@@ -14,21 +14,7 @@ Extends [Pi](https://pi.dev)’s **built-in llama.cpp client** with native reaso
 
 ## How it works
 
-```mermaid
-flowchart LR
-    subgraph Pi["Pi"]
-        UI["Pi controls"]
-        Client["Built-in llama.cpp client"]
-        Ext["pi-llama-reasoning extension"]
-        UI -->|Select model and thinking level| Client
-        Ext -->|Expose supported levels| UI
-        Ext -->|Supply effort mapping and slot assignment| Client
-    end
-    Router["llama.cpp router"]
-    Client -->|Manage models and send chat requests| Router
-    Router -->|Stream responses| Client
-    Ext <-->|Read model capabilities and slot state| Router
-```
+![Pi integration flow: the built-in llama.cpp client manages models and streams chat; the extension reads model capabilities and slot state, then supplies reasoning options and slot assignments.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/integration-flow.png)
 
 Pi’s built-in client still handles login, model management, and generation. The extension discovers supported levels for the loaded model and pins sessions to separate slots when available.
 

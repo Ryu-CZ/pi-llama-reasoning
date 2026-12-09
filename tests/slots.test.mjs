@@ -26,7 +26,7 @@ function fixture(settings = {}) {
     ui: { notify: (...args) => notifications.push(args), setStatus: (...args) => statuses.push(args) },
   };
   registerSlotPinning({ events, getSettings: () => settings, on: (event, handler) => handlers.set(event, handler),
-    registerCommand: (name, command) => commands.set(name, command) }, leases);
+    registerCommand: (name, command) => commands.set(name, command) }, { leases });
   return { ctx, leases, claims, notifications, statuses, events,
     setEnabled: (enabled) => {
       let result;

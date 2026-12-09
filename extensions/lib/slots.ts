@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveConnection } from "./connection.ts";
-import { fetchLoadedModelProps, fetchLoadedModelSlots, serverRoot } from "./discovery.ts";
+import { fetchLoadedModelProps, fetchLoadedModelSlots, serverRoot, type SlotSnapshot } from "./discovery.ts";
 import { isRecord } from "./records.ts";
 import { SlotLeases } from "./slot-leases.ts";
 
@@ -30,10 +30,40 @@ const DEFAULT_STATUS = {
   failed: "llama slots: discovery or coordination failed; request unchanged",
 };
 
+function formatSlotReport(
+  modelId: string | undefined,
+  slots: SlotSnapshot[],
+  owners: ReturnType<SlotLeases["list"]>,
+  sessionId: string,
+): string {
+  const lines = slots.map((slot, index) => {
+    const owner = owners.find((entry) => entry.slotId === slot.id);
+    let lease = "no local lease";
+    if (owner) {
+      const session = owner.sessionId === sessionId && owner.pid === process.pid ? "this session" : owner.sessionId;
+      lease = `${session} (PID ${owner.pid})`;
+    }
+    const last = index === slots.length - 1;
+    const indent = last ? "   " : "│  ";
+    return [
+      `${last ? "└─" : "├─"} Slot ${slot.id}: ${slot.busy ? "busy" : "idle"}`,
+      `${indent}├─ context ${slot.context ?? "?"}; prompt ${slot.prompt ?? "?"}; processed ${slot.processed ?? "?"}; cached ${slot.cached ?? "?"}`,
+      `${indent}└─ lease: ${lease}`,
+    ].join("\n");
+  });
+  return [
+    String(modelId),
+    ...lines,
+    "Snapshot only. Counters are not total KV memory usage; local leases do not identify external clients.",
+  ].join("\n");
+}
+
 export function registerSlotPinning(
   pi: ExtensionAPI,
-  leases = new SlotLeases(),
-  readRequestProps = fetchLoadedModelProps,
+  { leases = new SlotLeases(), readPropsForRequest = fetchLoadedModelProps }: {
+    leases?: SlotLeases;
+    readPropsForRequest?: typeof fetchLoadedModelProps;
+  } = {},
 ) {
   const status = { ...DEFAULT_STATUS };
   let showSlotStatus = true;
@@ -132,7 +162,7 @@ export function registerSlotPinning(
     }
   });
 
-  async function inspect(ctx: ExtensionContext, signal: AbortSignal, readProps = fetchLoadedModelProps) {
+  async function inspectSlots(ctx: ExtensionContext, signal: AbortSignal, readProps = fetchLoadedModelProps) {
     const model = ctx.model;
     if (!model || !isLlamaChat(ctx)) return undefined;
     const connection = await resolveConnection(ctx, signal);
@@ -154,7 +184,7 @@ export function registerSlotPinning(
     if (ctx.signal) signals.push(ctx.signal);
     const signal = AbortSignal.any(signals);
     try {
-      const inspected = await inspect(ctx, signal, readRequestProps);
+      const inspected = await inspectSlots(ctx, signal, readPropsForRequest);
       if (signal.aborted || currentEpoch !== epoch || activeModel !== modelKey(ctx)) return;
       if (!inspected) {
         leases.release();
@@ -178,8 +208,11 @@ export function registerSlotPinning(
       }
       pinnedThisRun = true;
       setStatus(ctx, `${status.pinned}: ${slot}${event.payload.cache_prompt === false ? " (cache disabled)" : ""}`);
-      return { ...event.payload, id_slot: explicit === undefined ? slot : explicit,
-        cache_prompt: event.payload.cache_prompt === undefined ? true : event.payload.cache_prompt };
+      return {
+        ...event.payload,
+        id_slot: explicit === undefined ? slot : explicit,
+        cache_prompt: event.payload.cache_prompt === undefined ? true : event.payload.cache_prompt,
+      };
     } catch {
       if (!controller.signal.aborted && !ctx.signal?.aborted && currentEpoch === epoch) {
         setStatus(ctx, status.failed, true);
@@ -198,25 +231,15 @@ export function registerSlotPinning(
       }
       const key = modelKey(ctx);
       try {
-        const inspected = await inspect(ctx, AbortSignal.timeout(3000));
+        const inspected = await inspectSlots(ctx, AbortSignal.timeout(3000));
         if (key !== modelKey(ctx)) return;
         if (!inspected) {
           ctx.ui.notify("Slot inspection unavailable for this loaded model. No server settings changed.", "warning");
           return;
         }
         const owners = leases.list(inspected.scope);
-        const lines = inspected.slots.map((slot, index) => {
-          const owner = owners.find((entry) => entry.slotId === slot.id);
-          const lease = owner ? `${owner.sessionId === ctx.sessionManager.getSessionId() && owner.pid === process.pid ? "this session" : owner.sessionId} (PID ${owner.pid})` : "no local lease";
-          const last = index === inspected.slots.length - 1;
-          const indent = last ? "   " : "│  ";
-          return [
-            `${last ? "└─" : "├─"} Slot ${slot.id}: ${slot.busy ? "busy" : "idle"}`,
-            `${indent}├─ context ${slot.context ?? "?"}; prompt ${slot.prompt ?? "?"}; processed ${slot.processed ?? "?"}; cached ${slot.cached ?? "?"}`,
-            `${indent}└─ lease: ${lease}`,
-          ].join("\n");
-        });
-        ctx.ui.notify(`${ctx.model?.id}\n${lines.join("\n")}\nSnapshot only. Counters are not total KV memory usage; local leases do not identify external clients.`, "info");
+        const report = formatSlotReport(ctx.model?.id, inspected.slots, owners, ctx.sessionManager.getSessionId());
+        ctx.ui.notify(report, "info");
       } catch {
         ctx.ui.notify("Slot inspection failed; server or local lease data unavailable.", "warning");
       }

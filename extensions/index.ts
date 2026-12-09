@@ -13,17 +13,27 @@ function connectionKey(baseUrl: string, modelId: string, headers: HeadersInit) {
   return JSON.stringify([baseUrl, modelId, [...new Headers(headers)]]);
 }
 
+function thinkingLevelAfterDiscovery(pi: ExtensionAPI, model: ModelSelectEvent["model"]) {
+  const current = pi.getThinkingLevel();
+  const settings = pi.getSettings();
+  const preferred = settings.modelThinkingLevels?.[`${model.provider}/${model.id}`] ?? settings.defaultThinkingLevel;
+  // Restore the preference only if Pi is still using the fallback it picked for the stock model.
+  return preferred && current === clampThinkingLevel(model, preferred) ? preferred : current;
+}
+
 export default function (pi: ExtensionAPI) {
   let slotProps: { key: string; value: unknown; expires: number } | undefined;
   let unsupported: { model: ModelSelectEvent["model"]; retryAfter: number } | undefined;
-  registerSlotPinning(pi, undefined, (baseUrl, modelId, headers, signal) => {
-    const snapshot = slotProps;
-    slotProps = undefined;
-    const prior = snapshot && snapshot.expires > Date.now() && snapshot.key === connectionKey(baseUrl, modelId, headers)
-      ? snapshot.value
-      : undefined;
-    // Keep the loaded-status guard; only reuse the props from before this prompt.
-    return discovery.fetchLoadedModelProps(baseUrl, modelId, headers, signal, prior);
+  registerSlotPinning(pi, {
+    readPropsForRequest(baseUrl, modelId, headers, signal) {
+      // Consume the pre-prompt snapshot once, without bypassing the loaded-status guard.
+      const snapshot = slotProps;
+      slotProps = undefined;
+      const prior = snapshot && snapshot.expires > Date.now() && snapshot.key === connectionKey(baseUrl, modelId, headers)
+        ? snapshot.value
+        : undefined;
+      return discovery.fetchLoadedModelProps(baseUrl, modelId, headers, signal, prior);
+    },
   });
   const warnedModelIds = new Set<string>();
   let pendingDiscovery: AbortController | undefined;
@@ -42,6 +52,7 @@ export default function (pi: ExtensionAPI) {
       });
       if (!result.aborted && !result.errors.has("llama.cpp")) return true;
     } catch {
+      // A rejected refresh gets the same warning as a reported failure.
     }
     ctx.ui.notify("Could not refresh the llama.cpp model catalog.", "warning");
     return false;
@@ -53,10 +64,8 @@ export default function (pi: ExtensionAPI) {
     const model = ctx.model;
     if (!model || !reasoning.isAutomaticCandidate(model, true)) return;
     if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
-    if (!model.reasoning) {
-      // Pi copies models with overrides, even when reasoning: false matches the catalog value.
-      if (!isNativeCatalogModel(ctx, model)) return;
-    }
+    // Pi copies models with overrides, even when reasoning: false matches the catalog value.
+    if (!model.reasoning && !isNativeCatalogModel(ctx, model)) return;
 
     const controller = new AbortController();
     pendingDiscovery = controller;
@@ -82,13 +91,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      const currentLevel = pi.getThinkingLevel();
-      const settings = pi.getSettings();
-      const preferredLevel = settings.modelThinkingLevels?.[`${model.provider}/${model.id}`] ?? settings.defaultThinkingLevel;
-      // Pi clamps settings against the stock model before this hook can discover native efforts.
-      const level = preferredLevel && currentLevel === clampThinkingLevel(model, preferredLevel)
-        ? preferredLevel
-        : currentLevel;
+      const level = thinkingLevelAfterDiscovery(pi, model);
       if (await pi.setModel(enhancedModel) && ctx.model === enhancedModel) pi.setThinkingLevel(level);
     } catch {
       if (!controller.signal.aborted && !ctx.signal?.aborted && !warnedModelIds.has(model.id)) {

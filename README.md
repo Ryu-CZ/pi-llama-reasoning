@@ -8,9 +8,29 @@
   <a href="https://pi.dev/packages/pi-llama-reasoning"><img src="https://img.shields.io/badge/pi-package-1a1a2e" alt="pi package"></a>
 </p>
 
-Choose your llama.cpp model’s reasoning level in [Pi](https://pi.dev). When several Pi sessions share a model, the extension assigns them separate server slots when available.
+Extends [Pi](https://pi.dev)’s **built-in llama.cpp client** with native reasoning controls and automatic session slot pinning. Keep using Pi’s `/login`, `/llama`, `/model`, and `/thinking`; there’s no separate provider or model manager.
 
 ![Pi 1.5.2 with and without the extension: discover and select native reasoning levels; keep agents A and B on separate slots to support cache reuse. The unpinned example shows B displacing A’s cached context while another slot is unused. Pinning does not guarantee cache retention.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/readme-preview.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Pi["Pi"]
+        UI["Pi controls"]
+        Client["Built-in llama.cpp client"]
+        Ext["pi-llama-reasoning extension"]
+        UI -->|Select model and thinking level| Client
+        Ext -->|Expose supported levels| UI
+        Ext -->|Supply effort mapping and slot assignment| Client
+    end
+    Router["llama.cpp router"]
+    Client -->|Manage models and send chat requests| Router
+    Router -->|Stream responses| Client
+    Ext <-->|Read model capabilities and slot state| Router
+```
+
+Pi’s built-in client still handles login, model management, and generation. The extension discovers supported levels for the loaded model and pins sessions to separate slots when available.
 
 ## Install
 

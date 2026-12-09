@@ -165,6 +165,36 @@ test("a model switch during catalog refresh keeps the newer selection without re
   assert.deepEqual(calls, []);
 });
 
+test("reload retries a missing catalog model once without replacing the active model", async (t) => {
+  const calls = mockRouter(t);
+  const previous = fixture();
+  const original = previous.ctx.model;
+  const sessionManager = {};
+  previous.ctx.sessionManager = sessionManager;
+  await previous.emit("session_shutdown", { reason: "reload" });
+
+  const reloaded = fixture(original);
+  reloaded.ctx.sessionManager = sessionManager;
+  let refreshes = 0;
+  Object.assign(reloaded.ctx.modelRegistry, {
+    getRegisteredNativeProvider: () => ({ getModels: () => [] }),
+    find: () => undefined,
+    refresh: async () => {
+      refreshes++;
+      return { aborted: false, errors: new Map() };
+    },
+  });
+  const selectedLevel = reloaded.level;
+
+  await reloaded.emit("session_start", { reason: "reload" });
+
+  assert.equal(refreshes, 2);
+  assert.equal(reloaded.ctx.model, original);
+  assert.equal(reloaded.level, selectedLevel);
+  assert.deepEqual(reloaded.replacements, []);
+  assert.deepEqual(calls, []);
+});
+
 test("catalog refresh failures warn without blocking reasoning discovery", async (t) => {
   for (const [name, refresh] of [
     ["aborted", async () => ({ aborted: true, errors: new Map() })],

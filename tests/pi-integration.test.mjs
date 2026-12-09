@@ -127,7 +127,6 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
   function lastCompletionPayload() {
     return requests.findLast((request) => request.path === "/v1/chat/completions").body;
   }
-
   await t.test("discovers native efforts without replacing the provider or catalog", (t) => {
     t.after(() => session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen"));
     assert.equal(session.thinkingLevel, "xhigh");
@@ -179,20 +178,91 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
   });
 
-  await t.test("reload refreshes the llama catalog while preserving the active model", async (t) => {
+  await t.test("reload updates the active enhanced model and keeps the selected effort", async (t) => {
     t.after(() => {
       serverProps = props;
       catalog.data[0].meta.n_ctx = 32768;
+      session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen");
     });
-    serverProps = { chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: ["low"] } };
+    session.settingsManager.setModelThinkingLevel("llama.cpp", "qwen", "medium");
+    session.setThinkingLevel("xhigh");
+    serverProps = { chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: ["medium", "xhigh"] } };
     catalog.data[0].meta.n_ctx = 8192;
-    const before = requests.length;
-    const active = session.model;
     await session.reload();
-    assert.ok(requests.slice(before).some((request) => request.path === "/models"));
     assert.equal(runtime.getModel("llama.cpp", "qwen").contextWindow, 8192);
+    assert.equal(session.model.contextWindow, 8192);
+    assert.equal(session.model.maxTokens, 8192);
+    assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "medium", "xhigh"]);
+    assert.equal(session.thinkingLevel, "xhigh");
+    await session.prompt("Use the refreshed model.");
+    assert.equal(lastCompletionPayload().chat_template_kwargs.reasoning_effort, "xhigh");
+
+    const active = session.model;
+    serverProps = {};
+    catalog.data[0].meta.n_ctx = 12288;
+    await session.reload();
+    assert.equal(runtime.getModel("llama.cpp", "qwen").contextWindow, 12288);
+    assert.equal(session.model, active, "missing effort discovery does not downgrade an enhanced model");
+
+    // A later reload must not replace the active model with a newly overridden catalog entry.
+    serverProps = props;
+    await writeFile(modelsPath, JSON.stringify({ providers: { "llama.cpp": {
+      modelOverrides: { qwen: { contextWindow: 4096, reasoning: false } },
+    } } }));
+    t.after(() => rm(modelsPath, { force: true }));
+    await session.reload();
+    assert.equal(runtime.getModel("llama.cpp", "qwen").contextWindow, 4096);
     assert.equal(session.model, active);
-    assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
+    assert.equal(session.thinkingLevel, "xhigh");
+  });
+
+  await t.test("reload leaves an unowned copy of an enhanced model alone", async (t) => {
+    t.after(() => { catalog.data[0].meta.n_ctx = 32768; });
+    // Even an identical chat-template copy could have been supplied by another extension.
+    const copy = { ...session.model };
+    await session.setModel(copy);
+    session.setThinkingLevel("off");
+    catalog.data[0].meta.n_ctx = 16384;
+    await session.reload();
+    assert.equal(runtime.getModel("llama.cpp", "qwen").contextWindow, 16384);
+    assert.equal(session.model, copy);
+    assert.equal(session.thinkingLevel, "off");
+  });
+
+  await t.test("reload preserves active models.json overrides", async (t) => {
+    t.after(async () => {
+      catalog.data[0].meta.n_ctx = 32768;
+      await rm(modelsPath, { force: true });
+    });
+    await writeFile(modelsPath, JSON.stringify({ providers: { "llama.cpp": {
+      modelOverrides: { qwen: { contextWindow: 4096, maxTokens: 1024, reasoning: false } },
+    } } }));
+    assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+    const overridden = runtime.getModel("llama.cpp", "qwen");
+    await session.setModel(overridden);
+    catalog.data[0].meta.n_ctx = 16384;
+    await session.reload();
+    assert.equal(session.model, overridden);
+    assert.equal(session.model.contextWindow, 4096);
+    assert.equal(session.model.maxTokens, 1024);
+    assert.equal(session.model.reasoning, false);
+  });
+
+  await t.test("reload also updates an untouched Pi model without native efforts", async (t) => {
+    t.after(async () => {
+      catalog.data[0].meta.n_ctx = 32768;
+      serverProps = props;
+      assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+    });
+    serverProps = {};
+    assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+    await session.setModel(runtime.getModel("llama.cpp", "qwen"));
+    session.setThinkingLevel("off");
+    catalog.data[0].meta.n_ctx = 16384;
+    await session.reload();
+    assert.equal(session.model, runtime.getModel("llama.cpp", "qwen"));
+    assert.equal(session.model.contextWindow, 16384);
+    assert.equal(session.thinkingLevel, "off");
   });
 
   await t.test("recovers a configured native effort after same-model reselection", async (t) => {

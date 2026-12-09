@@ -275,15 +275,17 @@ This also means the extension cannot distinguish an explicit reasoning disable f
 
 ### Catalog refresh and active models on reload
 
-On `session_start` with reason `reload`, refresh the registered llama.cpp provider through Pi's model registry before running active-model reasoning discovery. Pi handles authentication, offline mode, context-window calculation, and catalog persistence. The refresh is bounded to three seconds and does not replace the active model. Reselect the model to use the refreshed catalog entry.
+On `session_start` with reason `reload`, refresh only the registered llama.cpp provider through Pi's model registry, with a three-second deadline. Pi handles authentication, offline catalog behavior, context-window calculation, and catalog persistence.
 
-Pi 1.5.2 can retain the enhanced active model across `/reload`. The fresh extension instance sees its `chat-template` settings as explicit configuration and skips discovery.
+Pi 1.8.0 reloads extension modules and can re-register the provider, but retains the session manager and active model object. On reload shutdown, pass a one-shot, process-local weak handoff keyed by the session manager. Its source must be an exact untouched native catalog entry or a copy this extension made from one. The new runtime requires the same active object and an unchanged snapshot. Chat-template settings alone prove nothing. There is no model marker, transcript entry for provenance, or settings write. An upgrade from a version that lacks the handoff cannot identify an existing enhanced copy; reselect it to establish provenance.
 
-The loader integration test changes the router's reported context size, calls `session.reload()`, and checks that the catalog updates while the active model retains its metadata.
+Apply only an exact native entry in the refreshed registry for the same model, API and endpoint. Pi's config compositor copies models with overrides, including equivalent values, so identity excludes those entries; a registry error also blocks replacement. When offline or when provenance is uncertain, leave the active model alone. Discover efforts from the refreshed entry before replacement: restore the current thinking level against the final map, using Pi's clamp if a level disappeared. If discovery cannot build an enhancement, retain an already enhanced model; an untouched stock model can use the refreshed stock entry. To apply new `models.json` overrides, reselect the model.
 
-An explicit `model_select` also refreshes the llama.cpp catalog when the selected model is an untouched native entry. Pi exposes provider-wide refresh, so this reuses that API. If the selection is still current, apply the refreshed entry and run reasoning discovery against it. Pi can skip the event when reselecting the same model. Models with overrides keep their selected metadata.
+Recheck the active object and candidate after asynchronous discovery, cancel outstanding work at shutdown, and suppress overlapping catalog refreshes and events from our own replacements. Pi's public `setModel` awaits authentication and is not an atomic compare-and-set; there is no extension guard inside that call. Pi's registration-time refresh can supersede the extension's refresh without reporting an error. If the expected model is missing after an otherwise successful reload refresh, retry once within the same three-second deadline. If there's still no eligible entry, nothing is applied.
 
-Do not relax override detection just to accept previously enhanced models; that risks overwriting real user configuration. On same-ID reselection, Pi does not emit `model_select`; reasoning discovery resumes before the next prompt. Once the native map is available, restore the configured preference if the active level still matches its stock fallback. A different effective level takes precedence.
+An explicit `model_select` still refreshes the llama.cpp catalog when the selected model is an untouched native entry. On same-ID reselection Pi skips the event, so reasoning discovery resumes before the next prompt. Once the native map is available, restore the configured preference if the active level still matches its stock fallback. A different effective level takes precedence.
+
+The loader/runtime fixture changes context and native efforts, checks the active model and next serialized request, and covers unavailable effort discovery, an untouched stock model, an unowned copy, and both active and newly added `models.json` overrides. The fixture calls plain `session.reload()` so Pi's background provider registration can overlap the extension's refresh. Lifecycle tests cover stale selections and overlapping refresh. No live server was used.
 
 ## Code map
 
@@ -373,7 +375,6 @@ The dead-code/test audit found no unused source exports or obsolete tests. Retai
 ## Next evidence needed
 
 - Repeat live effort and off-mode generation on `Qwen3.8-27B-Q4_K_M`; Qwen4 coverage is complete.
-- A safe way to apply refreshed catalog metadata to the active model while preserving user overrides.
 
 ## Documentation boundary
 

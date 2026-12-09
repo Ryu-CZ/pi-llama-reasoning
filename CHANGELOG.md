@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `/reload` can update the active llama.cpp model’s context size and available thinking levels without reselecting it. It keeps your model overrides and your selected thinking level when that level is still available.
+
 ## [0.4.2] - 2026-12-09
 
 ### Fixed

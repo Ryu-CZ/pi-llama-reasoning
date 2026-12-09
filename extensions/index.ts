@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext, ModelSelectEvent } from "@earendil-works/pi-coding-agent";
 import * as discovery from "./lib/discovery.ts";
@@ -8,6 +9,21 @@ import { registerSlotPinning } from "./lib/slots.ts";
 // Optional discovery should not hold up startup or prompting for Pi's full request timeout.
 const DISCOVERY_TIMEOUT_MS = 3000;
 const UNSUPPORTED_RETRY_MS = 5000;
+
+type Model = ModelSelectEvent["model"];
+type ReloadSource = { model: Model; snapshot: Model; enhanced: boolean };
+
+// Pi reloads the module but keeps the session manager and active model. Hand off
+// only to the same in-process session; no marker on the model or in its transcript.
+const reloadKey = Symbol.for("pi-llama-reasoning:reload-source:v1");
+const globals = globalThis as typeof globalThis & {
+  [reloadKey]?: WeakMap<ExtensionContext["sessionManager"], ReloadSource>;
+};
+const reloadSources = globals[reloadKey] ??= new WeakMap();
+
+function isUnchanged(model: Model | undefined, source: ReloadSource) {
+  return model === source.model && isDeepStrictEqual(model, source.snapshot);
+}
 
 function connectionKey(baseUrl: string, modelId: string, headers: HeadersInit) {
   return JSON.stringify([baseUrl, modelId, [...new Headers(headers)]]);
@@ -37,31 +53,61 @@ export default function (pi: ExtensionAPI) {
   });
   const warnedModelIds = new Set<string>();
   let pendingDiscovery: AbortController | undefined;
-  const applyingCatalogModels = new WeakSet<ModelSelectEvent["model"]>();
+  const lifetime = new AbortController();
+  let refreshingCatalog = false;
+  let ownedModel: ReloadSource | undefined;
+  const applyingModels = new WeakSet<Model>();
 
   function isNativeCatalogModel(ctx: ExtensionContext, model: ModelSelectEvent["model"]) {
     const nativeModels = ctx.modelRegistry.getRegisteredNativeProvider(model.provider)?.getModels();
     return nativeModels?.includes(model) && ctx.modelRegistry.find(model.provider, model.id) === model;
   }
 
-  async function refreshLlamaCatalog(ctx: ExtensionContext) {
+  async function refreshLlamaCatalog(ctx: ExtensionContext, retryMissingModelId?: string) {
+    if (refreshingCatalog || lifetime.signal.aborted) return false;
+    refreshingCatalog = true;
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)]);
     try {
-      const result = await ctx.modelRegistry.refresh({
-        providers: ["llama.cpp"],
-        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-      });
-      if (!result.aborted && !result.errors.has("llama.cpp")) return true;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await ctx.modelRegistry.refresh({ providers: ["llama.cpp"], signal });
+        if (signal.aborted || result.aborted || result.errors.has("llama.cpp")) break;
+        // Pi's registration-time refresh can supersede ours and leave the catalog temporarily empty.
+        if (attempt === 1 || !retryMissingModelId || ctx.modelRegistry.find("llama.cpp", retryMissingModelId)) return true;
+      }
     } catch {
       // Catalog refresh is optional; a router failure must not block reasoning discovery.
+    } finally {
+      refreshingCatalog = false;
     }
-    ctx.ui.notify("Could not refresh the llama.cpp model catalog.", "warning");
+    if (!lifetime.signal.aborted) ctx.ui.notify("Could not refresh the llama.cpp model catalog.", "warning");
     return false;
   }
 
-  async function refreshReasoningEfforts(ctx: ExtensionContext, beforePrompt = false) {
+  async function applyModel(ctx: ExtensionContext, model: Model, level: ReturnType<ExtensionAPI["getThinkingLevel"]>) {
+    // Don't handle the model_select caused by our own replacement.
+    applyingModels.add(model);
+    try {
+      if (!await pi.setModel(model) || lifetime.signal.aborted || ctx.model !== model) return false;
+      pi.setThinkingLevel(level);
+      return true;
+    } finally {
+      applyingModels.delete(model);
+    }
+  }
+
+  function canApplyReload(ctx: ExtensionContext, source: ReloadSource, candidate: Model) {
+    return !lifetime.signal.aborted && isUnchanged(ctx.model, source) &&
+      !ctx.modelRegistry.getError() && isNativeCatalogModel(ctx, candidate);
+  }
+
+  async function refreshReasoningEfforts(
+    ctx: ExtensionContext, beforePrompt = false, reload?: { source: ReloadSource; candidate: Model },
+  ) {
+    if (lifetime.signal.aborted) return;
     pendingDiscovery?.abort();
     slotProps = undefined;
-    const model = ctx.model;
+    const active = ctx.model;
+    const model = reload?.candidate ?? active;
     if (!model || !reasoning.isAutomaticCandidate(model, true)) return;
     if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
     // Pi copies models with overrides, even when reasoning: false matches the catalog value.
@@ -77,7 +123,8 @@ export default function (pi: ExtensionAPI) {
       const connection = await resolveConnection(ctx, signal);
       if (!connection || signal.aborted) return;
       const props = await discovery.fetchLoadedModelProps(connection.baseUrl, model.id, connection.headers, signal);
-      if (signal.aborted || ctx.model !== model || props === undefined) return;
+      if (signal.aborted || ctx.model !== active || props === undefined) return;
+      if (reload && !canApplyReload(ctx, reload.source, model)) return;
       if (beforePrompt) {
         slotProps = {
           key: connectionKey(connection.baseUrl, model.id, connection.headers),
@@ -92,8 +139,11 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      const level = thinkingLevelAfterDiscovery(pi, model);
-      if (await pi.setModel(enhancedModel) && ctx.model === enhancedModel) pi.setThinkingLevel(level);
+      const level = reload ? pi.getThinkingLevel() : thinkingLevelAfterDiscovery(pi, model);
+      const provenance = isNativeCatalogModel(ctx, model)
+        ? { model: enhancedModel, snapshot: structuredClone(enhancedModel), enhanced: true }
+        : undefined;
+      if (await applyModel(ctx, enhancedModel, level)) ownedModel = provenance;
     } catch {
       if (!controller.signal.aborted && !ctx.signal?.aborted && !warnedModelIds.has(model.id)) {
         warnedModelIds.add(model.id);
@@ -108,38 +158,62 @@ export default function (pi: ExtensionAPI) {
     if (model.provider !== "llama.cpp" || ctx.model !== model || !isNativeCatalogModel(ctx, model)) return;
     if (!(await refreshLlamaCatalog(ctx)) || ctx.model !== model) return;
     const refreshed = ctx.modelRegistry.find(model.provider, model.id);
-    if (!refreshed || refreshed === model) return;
+    if (!refreshed || refreshed === model || ctx.modelRegistry.getError() || !isNativeCatalogModel(ctx, refreshed)) return;
 
-    // setModel emits model_select; let this handler finish before discovering reasoning on the replacement.
-    applyingCatalogModels.add(refreshed);
-    try {
-      const thinkingLevel = pi.getThinkingLevel();
-      if (await pi.setModel(refreshed)) pi.setThinkingLevel(thinkingLevel);
-    } finally {
-      applyingCatalogModels.delete(refreshed);
-    }
+    if (await applyModel(ctx, refreshed, pi.getThinkingLevel())) return refreshed;
   }
 
   pi.on("session_start", async (event, ctx) => {
-    if (event.reason === "reload" && ctx.modelRegistry.getRegisteredNativeProvider("llama.cpp")) {
-      await refreshLlamaCatalog(ctx);
+    if (event.reason !== "reload") {
+      await refreshReasoningEfforts(ctx);
+      return;
     }
-    await refreshReasoningEfforts(ctx);
+    const source = reloadSources.get(ctx.sessionManager);
+    reloadSources.delete(ctx.sessionManager);
+    if (source?.enhanced && isUnchanged(ctx.model, source)) ownedModel = source;
+    const offline = process.env.PI_OFFLINE !== undefined;
+    if (!ctx.modelRegistry.getRegisteredNativeProvider("llama.cpp") ||
+        !await refreshLlamaCatalog(ctx, offline ? undefined : source?.snapshot.id)) return;
+    // Pi can return a cached catalog in offline mode; don't apply it or probe for efforts.
+    if (!source || offline) return;
+    const refreshed = ctx.modelRegistry.find("llama.cpp", source.snapshot.id);
+    if (!refreshed || refreshed.api !== source.snapshot.api || refreshed.baseUrl !== source.snapshot.baseUrl ||
+        !canApplyReload(ctx, source, refreshed)) return;
+
+    // Discover before replacing the model so Pi can't clamp a native effort to
+    // its stock map. On discovery failure only an already-stock model can fall back.
+    await refreshReasoningEfforts(ctx, false, { source, candidate: refreshed });
+    if (!source.enhanced && refreshed !== source.model && canApplyReload(ctx, source, refreshed)) {
+      await applyModel(ctx, refreshed, pi.getThinkingLevel());
+    }
   });
 
   pi.on("model_select", async (event, ctx) => {
-    if (event.model && applyingCatalogModels.has(event.model)) return;
+    if (lifetime.signal.aborted || (event.model && applyingModels.has(event.model))) return;
+    pendingDiscovery?.abort();
     slotProps = undefined;
     unsupported = undefined;
-    if (event.source === "set") await refreshSelectedModel(ctx, event.model);
-    await refreshReasoningEfforts(ctx);
+    const refreshed = event.source === "set" ? await refreshSelectedModel(ctx, event.model) : undefined;
+    if (!lifetime.signal.aborted && (!event.model || ctx.model === (refreshed ?? event.model))) {
+      await refreshReasoningEfforts(ctx);
+    }
   });
   // /llama or another extension may replace the active model with a fresh catalog entry.
   pi.on("before_agent_start", async (_event, ctx) => refreshReasoningEfforts(ctx, true));
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (event, ctx) => {
+    lifetime.abort();
     slotProps = undefined;
     unsupported = undefined;
     pendingDiscovery?.abort();
     pendingDiscovery = undefined;
+    if (event.reason !== "reload") return;
+    reloadSources.delete(ctx.sessionManager);
+    const model = ctx.model;
+    if (!model || model.provider !== "llama.cpp" || ctx.modelRegistry.getError()) return;
+    if (ownedModel && isUnchanged(model, ownedModel)) {
+      reloadSources.set(ctx.sessionManager, ownedModel);
+    } else if (isNativeCatalogModel(ctx, model)) {
+      reloadSources.set(ctx.sessionManager, { model, snapshot: structuredClone(model), enhanced: false });
+    }
   });
 }

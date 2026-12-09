@@ -13,7 +13,12 @@ function fixture(original = model()) {
   const ctx = {
     model: original,
     ui: { notify: (...args) => notifications.push(args), setStatus() {} },
-    modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test", headers: { "X-Test": "yes", removed: null } }) },
+    modelRegistry: {
+      getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test", headers: { "X-Test": "yes", removed: null } }),
+      getRegisteredNativeProvider: () => ({ getModels: () => [original] }),
+      find: () => original,
+      getError: () => undefined,
+    },
   };
   const pi = {
     events: createEventBus(),
@@ -128,29 +133,33 @@ test("a model switch during discovery discards the stale result", async (t) => {
   assert.equal(f.replacements.length, 0);
 });
 
-test("a model switch during catalog refresh keeps the newer selection", async (t) => {
+test("a model switch during catalog refresh keeps the newer selection without re-entering refresh", async (t) => {
   const calls = mockRouter(t);
   const f = fixture();
   const original = f.ctx.model;
   const refreshed = model({ contextWindow: 65536 });
+  const other = model({ id: "other", thinkingLevelMap: { low: "low" } });
+  let refreshes = 0;
   let finishRefresh;
   let enteredRefresh;
   const entered = new Promise((resolve) => { enteredRefresh = resolve; });
   let catalogModel = original;
   Object.assign(f.ctx.modelRegistry, {
-    getRegisteredNativeProvider: () => ({ getModels: () => [catalogModel] }),
-    find: () => catalogModel,
-    refresh: () => new Promise((resolve) => { finishRefresh = resolve; enteredRefresh(); }),
+    getRegisteredNativeProvider: () => ({ getModels: () => [catalogModel, other] }),
+    find: (_provider, id) => id === other.id ? other : catalogModel,
+    refresh: () => ++refreshes === 1
+      ? new Promise((resolve) => { finishRefresh = resolve; enteredRefresh(); })
+      : Promise.resolve({ aborted: false, errors: new Map() }),
   });
 
   const pending = f.emit("model_select", { source: "set", model: original });
   await entered;
-  const other = model({ id: "other", provider: "openai" });
   f.ctx.model = other;
   await f.emit("model_select", { source: "set", model: other });
   catalogModel = refreshed;
   finishRefresh({ aborted: false, errors: new Map() });
   await pending;
+  assert.equal(refreshes, 1);
   assert.equal(f.ctx.model, other);
   assert.deepEqual(f.replacements, []);
   assert.deepEqual(calls, []);

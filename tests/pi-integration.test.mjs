@@ -122,6 +122,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     }),
   }));
   const errors = [];
+  const beforeBind = requests.length;
   await session.bindExtensions({ onError: (error) => errors.push(error) });
   assert.deepEqual(errors, []);
   const enhanced = session.model;
@@ -132,6 +133,12 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     t.after(() => session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen"));
     assert.equal(session.thinkingLevel, "xhigh");
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
+    const discoveryRequests = requests.slice(beforeBind).map(({ path }) => path);
+    assert.deepEqual(discoveryRequests, piDiscoversEfforts ? [] : ["/models", "/props?model=qwen"]);
+    if (piDiscoversEfforts) {
+      assert.equal(enhanced.thinkingLevelMap, original.thinkingLevelMap);
+      assert.equal(enhanced.compat.chatTemplateKwargs, original.compat.chatTemplateKwargs);
+    }
     assert.equal(runtime.getProvider("llama.cpp"), providerBefore);
     assert.equal(runtime.getModel("llama.cpp", "qwen"), original);
     assert.equal(runtime.getModelOfType("classifier", "llama.cpp", "qwen"), classifierBefore);
@@ -146,7 +153,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
       const payload = lastCompletionPayload();
       assert.equal(payload.chat_template_kwargs.enable_thinking, level !== "off");
       assert.equal(payload.chat_template_kwargs.reasoning_effort, level === "off" ? undefined : level);
-      assert.equal(payload.chat_template_kwargs.preserve_thinking, true);
+      assert.equal(payload.chat_template_kwargs.preserve_thinking, piDiscoversEfforts ? undefined : true);
       assert.equal(payload.thinking_budget_tokens, budgets[level]);
     }
   });
@@ -338,12 +345,12 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     await session.prompt("Use the maximum effort.");
     assert.equal(session.getLastAssistantText(), "Hello.");
     assert.deepEqual(lastCompletionPayload().chat_template_kwargs, {
-      enable_thinking: true, preserve_thinking: true, reasoning_effort: "max",
+      enable_thinking: true, reasoning_effort: "max", ...(!piDiscoversEfforts ? { preserve_thinking: true } : {}),
     });
     session.setThinkingLevel("off");
     await session.prompt("Disable reasoning.");
     assert.deepEqual(lastCompletionPayload().chat_template_kwargs, {
-      enable_thinking: false, preserve_thinking: true, reasoning_effort: "none",
+      enable_thinking: false, reasoning_effort: "none", ...(!piDiscoversEfforts ? { preserve_thinking: true } : {}),
     });
     assert.equal(lastCompletionPayload().thinking_budget_tokens, undefined);
 
@@ -397,7 +404,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.ok(!requests.slice(before).some(({ path }) => path.startsWith("/props?") || path.startsWith("/slots")),
       "no model-specific probes before the router autoloads on generation");
     const first = lastCompletionPayload();
-    assert.equal(first.thinking_budget_tokens, undefined, "the extension does not enhance the unloaded model");
+    assert.equal(first.thinking_budget_tokens, undefined);
     assert.equal(first.id_slot, undefined);
     assert.equal(first.cache_prompt, undefined);
 

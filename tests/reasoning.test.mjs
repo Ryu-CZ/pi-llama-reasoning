@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
-import { withReasoningEfforts } from "../extensions/lib/reasoning.ts";
+import { hasNativeEfforts, withReasoningEfforts, withThinkingBudget } from "../extensions/lib/reasoning.ts";
 import { model, props } from "./helpers/model.mjs";
 
 test("uses native efforts without inventing aliases or changing unrelated model fields", () => {
@@ -23,7 +23,7 @@ test("uses native efforts without inventing aliases or changing unrelated model 
   });
 });
 
-test("adds budgets to Pi's native effort map only for untouched catalog models", () => {
+test("adds budgets without rebuilding Pi's native effort map or template kwargs", () => {
   const native = model({
     thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh", max: null },
     compat: {
@@ -36,12 +36,16 @@ test("adds budgets to Pi's native effort map only for untouched catalog models",
     },
   });
   assert.equal(withReasoningEfforts(native, props, true), undefined);
-  const next = withReasoningEfforts(native, props, true, true);
+  assert.equal(hasNativeEfforts(native), true);
+  const next = withThinkingBudget(native);
   assert.equal(next.compat.thinkingTokenBudgetField, "thinking_budget_tokens");
-  assert.deepEqual(getSupportedThinkingLevels(next), ["low", "medium", "xhigh"]);
+  assert.equal(next.thinkingLevelMap, native.thinkingLevelMap);
+  assert.equal(next.compat.chatTemplateKwargs, native.compat.chatTemplateKwargs);
 
   const overridden = { ...native, thinkingLevelMap: { ...native.thinkingLevelMap, low: "custom" } };
-  assert.equal(withReasoningEfforts(overridden, props, true, true), undefined);
+  assert.equal(hasNativeEfforts(overridden), false);
+  const budgetDisabled = { ...native, compat: { ...native.compat, supportsThinkingTokenBudget: false } };
+  assert.equal(withThinkingBudget(budgetDisabled), budgetDisabled);
 });
 
 test("effort-only templates do not acquire an off switch", () => {

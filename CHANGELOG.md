@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Use Pi’s built-in llama.cpp effort levels and template settings when available, without extra effort-discovery requests. Older Pi versions still get native efforts from the extension.
+
 ### Fixed
 
 - Support Pi through 1.11.0, including thinking budgets and keeping the active model’s thinking levels when `/reload` can’t verify them.

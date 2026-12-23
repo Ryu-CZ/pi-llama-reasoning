@@ -34,7 +34,7 @@ Restart Pi after installing.
 2. Load a model through `/llama`, then select it through `/model`.
 3. Run `/thinking` and choose a level the model supports, such as `low` or `medium`.
 
-Native efforts use Pi’s thinking token budgets. Explicit reasoning, budget, sampling, slot, and cache settings are preserved. Thinking tokens still count toward the model’s output and context limits.
+When Pi already provides native effort levels (Pi 1.10.0 and newer), the extension uses Pi’s levels and template settings instead of rediscovering them. Native efforts use Pi’s thinking token budgets. Explicit reasoning, budget, sampling, slot, and cache settings are preserved. Thinking tokens still count toward the model’s output and context limits.
 
 ## Sharing a model between agents
 

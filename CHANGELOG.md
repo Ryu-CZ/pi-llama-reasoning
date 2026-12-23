@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Automatic slot pinning recovers after `/reload` even if a database lock outlasts the slot cleanup retries.
+
 ## [0.4.4] - 2026-12-23
 
 ### Changed

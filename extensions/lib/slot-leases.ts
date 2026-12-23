@@ -7,6 +7,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 const require = createRequire(import.meta.url);
 
+// A fresh module on /reload must still recognize owners this process retired.
+const retiredOwnersKey = Symbol.for("pi-llama-reasoning:retired-slot-owners");
+const globals = globalThis as typeof globalThis & { [retiredOwnersKey]?: Map<string, string> };
+const retiredOwners = globals[retiredOwnersKey] ??= new Map<string, string>();
+
 interface Lease {
   slotId: number;
   sessionId: string;
@@ -29,9 +34,11 @@ export class SlotLeases {
 
   acquire(scope: string, sessionId: string, slotIds: number[], busyIds: number[], explicitSlot?: number): number | undefined {
     const db = this.open();
-    return this.transaction(db, () => {
+    const retired = [...retiredOwners].filter(([, path]) => path === this.dbPath).map(([owner]) => owner);
+    const assigned = this.transaction(db, () => {
       const leases = db.prepare("SELECT scope, slot_id AS slotId, session_id AS sessionId, pid, owner FROM leases").all() as unknown as (OwnedLease & { scope: string })[];
       const removeOwner = db.prepare("DELETE FROM leases WHERE owner = ?");
+      for (const owner of retired) removeOwner.run(owner);
       for (const lease of leases) {
         if (isDead(lease.pid)) removeOwner.run(lease.owner);
       }
@@ -51,6 +58,9 @@ export class SlotLeases {
       }
       return slotId;
     });
+    // A rolled-back acquisition must leave these owners eligible for cleanup.
+    for (const owner of retired) retiredOwners.delete(owner);
+    return assigned;
   }
 
   list(scope: string): Lease[] {
@@ -75,6 +85,7 @@ export class SlotLeases {
     } catch (error) {
       if (isWriteContention(error)) {
         const retiredOwner = this.owner;
+        retiredOwners.set(retiredOwner, this.dbPath);
         // Transfer the connection to bounded cleanup. Reopening this instance gets a new owner.
         this.owner = randomUUID();
         this.db = undefined;
@@ -150,6 +161,7 @@ function retryRetiredCleanup(db: DatabaseSync, owner: string): void {
       // Do not block Pi's event loop waiting for another runtime's write lock.
       db.exec("PRAGMA busy_timeout = 0");
       db.prepare("DELETE FROM leases WHERE owner = ?").run(owner);
+      retiredOwners.delete(owner);
     } catch (error) {
       if (isWriteContention(error) && --attempts > 0) {
         schedule();

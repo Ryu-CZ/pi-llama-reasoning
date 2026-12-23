@@ -273,6 +273,33 @@ test("cleanup after a contended close removes only the retired runtime's row", {
   assert.equal(replacement.acquire("scope", "same-session", [0], []), 0);
 });
 
+test("a fresh runtime reclaims a retired slot after cleanup retries expire", async (t) => {
+  const path = fixture(t);
+  const retired = manager(t, path);
+  const live = manager(t, path);
+  assert.equal(retired.acquire("scope", "same-session", [0], []), 0);
+  assert.equal(live.acquire("scope", "same-session", [1], []), 1);
+  const { DatabaseSync } = await import("node:sqlite");
+  const locker = new DatabaseSync(path);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    locker.exec("BEGIN IMMEDIATE");
+    assert.throws(() => retired.close(), /database is locked/);
+    for (let attempt = 0; attempt < 10; attempt++) t.mock.timers.tick(100);
+  } finally {
+    locker.close();
+    t.mock.timers.reset();
+  }
+  assert.deepEqual(live.list("scope").map(({ slotId }) => slotId), [0, 1]);
+
+  // Use a fresh module instance as well as a fresh lease manager, as on reload.
+  const reloaded = await import(`${moduleUrl}?reload`);
+  const replacement = new reloaded.SlotLeases(path);
+  cleanups.get(t).push(() => replacement.close());
+  assert.equal(replacement.acquire("scope", "replacement", [0, 1], []), 0);
+  assert.deepEqual(live.list("scope").map(({ sessionId }) => sessionId), ["replacement", "same-session"]);
+});
+
 test("failed writes roll back ownership changes and leave the connection usable", async (t) => {
   const path = fixture(t);
   const leases = manager(t, path);

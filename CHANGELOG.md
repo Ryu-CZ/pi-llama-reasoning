@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-23
+
 ### Changed
 
-- Use Pi’s built-in llama.cpp effort levels and template settings when available, without extra effort-discovery requests. Older Pi versions still get native efforts from the extension.
+- Use Pi’s built-in llama.cpp thinking controls when available, without querying the server twice for effort levels. Older Pi versions still get those controls from the extension.
 
 ### Fixed
 
-- Support Pi through 1.11.0, including thinking budgets and keeping the active model’s thinking levels when `/reload` can’t verify them.
+- Support Pi through 1.11.0: send thinking budgets and keep the active model’s thinking levels if `/reload` can’t refresh them.
 
 ## [0.4.3] - 2026-12-23
 
@@ -138,7 +140,8 @@ No user-facing changes.
 
 - Correct refresh guidance: restart Pi after template capabilities change; `/reload` retains the active model’s efforts.
 
-[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Ryu-CZ/pi-llama-reasoning/compare/v0.4.0...v0.4.1

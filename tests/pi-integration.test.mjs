@@ -129,7 +129,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
   function lastCompletionPayload() {
     return requests.findLast((request) => request.path === "/v1/chat/completions").body;
   }
-  await t.test("discovers native efforts without replacing the provider or catalog", (t) => {
+  await t.test("uses native efforts without replacing the provider or catalog", (t) => {
     t.after(() => session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen"));
     assert.equal(session.thinkingLevel, "xhigh");
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
@@ -180,10 +180,16 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.equal(payload.thinking_budget_tokens, 3072);
   });
 
-  await t.test("rediscovers efforts after a catalog model replaces the active model", async () => {
+  await t.test("restores native efforts and budgets after catalog model replacement", async (t) => {
+    const previousLevel = session.thinkingLevel;
+    t.after(() => session.setThinkingLevel(previousLevel));
     await session.setModel(original);
+    session.setThinkingLevel("medium");
     await session.prompt("Hello after a catalog replacement.");
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "low", "medium", "xhigh"]);
+    const payload = lastCompletionPayload();
+    assert.equal(payload.chat_template_kwargs.reasoning_effort, "medium");
+    assert.equal(payload.thinking_budget_tokens, 8192);
   });
 
   await t.test("reload updates the active enhanced model and keeps the selected effort", async (t) => {
@@ -203,7 +209,9 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.deepEqual(session.getAvailableThinkingLevels(), ["off", "medium", "xhigh"]);
     assert.equal(session.thinkingLevel, "xhigh");
     await session.prompt("Use the refreshed model.");
-    assert.equal(lastCompletionPayload().chat_template_kwargs.reasoning_effort, "xhigh");
+    const payload = lastCompletionPayload();
+    assert.equal(payload.chat_template_kwargs.reasoning_effort, "xhigh");
+    assert.ok(payload.thinking_budget_tokens > 0, "reload retains the thinking budget");
 
     const active = session.model;
     serverProps = {};

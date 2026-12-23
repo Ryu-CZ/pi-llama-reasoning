@@ -11,11 +11,12 @@ const DISCOVERY_TIMEOUT_MS = 3000;
 const UNSUPPORTED_RETRY_MS = 5000;
 
 type Model = ModelSelectEvent["model"];
-type ReloadSource = { model: Model; snapshot: Model; enhanced: boolean; nativeEfforts?: boolean };
+type EffortSource = "stock" | "extension-discovered" | "pi-native";
+type ReloadSource = { model: Model; snapshot: Model; effortSource: EffortSource };
 
 // Pi reloads the module but keeps the session manager and active model. Hand off
 // only to the same in-process session; no marker on the model or in its transcript.
-const reloadKey = Symbol.for("pi-llama-reasoning:reload-source:v1");
+const reloadKey = Symbol.for("pi-llama-reasoning:reload-source:v2");
 const globals = globalThis as typeof globalThis & {
   [reloadKey]?: WeakMap<ExtensionContext["sessionManager"], ReloadSource>;
 };
@@ -111,21 +112,21 @@ export default function (pi: ExtensionAPI) {
     if (!model || model.provider !== "llama.cpp") return;
     const nativeCatalog = isNativeCatalogModel(ctx, model) === true;
 
-    const applyEffortModel = async (next: Model, nativeEfforts = false) => {
+    const applyEffortModel = async (next: Model, effortSource: Exclude<EffortSource, "stock">) => {
       if (next === active || (reload && !canApplyReload(ctx, reload.source, reload.candidate))) return;
       const level = reload ? pi.getThinkingLevel() : thinkingLevelAfterDiscovery(pi, model);
       const provenance = isNativeCatalogModel(ctx, model)
-        ? { model: next, snapshot: structuredClone(next), enhanced: true, nativeEfforts }
+        ? { model: next, snapshot: structuredClone(next), effortSource }
         : undefined;
       if (await applyModel(ctx, next, level)) ownedModel = provenance;
     };
 
     // Pi 1.10+ already discovered these efforts. Keep its map and kwargs, and only add the budget.
     if (nativeCatalog && reasoning.hasNativeEfforts(model)) {
-      await applyEffortModel(reasoning.withThinkingBudget(model), true);
+      await applyEffortModel(reasoning.withThinkingBudget(model), "pi-native");
       return;
     }
-    if (reload?.source.nativeEfforts) return; // A refreshed fallback map must not replace Pi's native map.
+    if (reload?.source.effortSource === "pi-native") return; // A refreshed fallback map must not replace Pi's native map.
     // Pi copies models with overrides, even when reasoning: false matches the catalog value.
     if ((!model.reasoning && !nativeCatalog) || !reasoning.isAutomaticCandidate(model, true)) return;
     if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
@@ -156,7 +157,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      await applyEffortModel(enhancedModel);
+      await applyEffortModel(enhancedModel, "extension-discovered");
     } catch {
       if (!controller.signal.aborted && !ctx.signal?.aborted && !warnedModelIds.has(model.id)) {
         warnedModelIds.add(model.id);
@@ -183,7 +184,7 @@ export default function (pi: ExtensionAPI) {
     }
     const source = reloadSources.get(ctx.sessionManager);
     reloadSources.delete(ctx.sessionManager);
-    if (source?.enhanced && isUnchanged(ctx.model, source)) ownedModel = source;
+    if (source && source.effortSource !== "stock" && isUnchanged(ctx.model, source)) ownedModel = source;
     const offline = process.env.PI_OFFLINE !== undefined;
     if (!ctx.modelRegistry.getRegisteredNativeProvider("llama.cpp") ||
         !await refreshLlamaCatalog(ctx, offline ? undefined : source?.snapshot.id)) return;
@@ -196,7 +197,7 @@ export default function (pi: ExtensionAPI) {
     // Resolve the final effort map before replacing the model so Pi can't clamp
     // the selected level to a fallback map. Only an already-stock model can fall back.
     await refreshReasoningEfforts(ctx, false, { source, candidate: refreshed });
-    if (!source.enhanced && refreshed !== source.model && canApplyReload(ctx, source, refreshed)) {
+    if (source.effortSource === "stock" && refreshed !== source.model && canApplyReload(ctx, source, refreshed)) {
       await applyModel(ctx, refreshed, pi.getThinkingLevel());
     }
   });
@@ -226,8 +227,8 @@ export default function (pi: ExtensionAPI) {
     if (ownedModel && isUnchanged(model, ownedModel)) {
       reloadSources.set(ctx.sessionManager, ownedModel);
     } else if (isNativeCatalogModel(ctx, model)) {
-      const nativeEfforts = reasoning.hasNativeEfforts(model);
-      reloadSources.set(ctx.sessionManager, { model, snapshot: structuredClone(model), enhanced: nativeEfforts, nativeEfforts });
+      const effortSource = reasoning.hasNativeEfforts(model) ? "pi-native" : "stock";
+      reloadSources.set(ctx.sessionManager, { model, snapshot: structuredClone(model), effortSource });
     }
   });
 }

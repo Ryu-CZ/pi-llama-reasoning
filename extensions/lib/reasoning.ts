@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { isRecord } from "./records.ts";
 
@@ -13,8 +14,24 @@ const QWEN_THINKING_MAP = {
 
 type ChatModel = Model<"openai-completions">;
 
-export function isAutomaticCandidate(model: Model<Api>, allowUnrecognized = false): model is ChatModel {
+export function hasNativeEfforts(model: Model<Api>): boolean {
+  if (model.provider !== "llama.cpp" || model.api !== "openai-completions" || !model.reasoning) return false;
+  const { compat, thinkingLevelMap } = model as ChatModel;
+  // Match Pi's stock mapping, not custom template variables or level aliases.
+  return compat?.thinkingFormat === "chat-template" && compat.supportsReasoningEffort === false &&
+    isDeepStrictEqual(compat.chatTemplateKwargs, {
+      enable_thinking: { $var: "thinking.enabled" },
+      reasoning_effort: { $var: "thinking.effort" },
+    }) && !!thinkingLevelMap &&
+    Object.keys(thinkingLevelMap).length === EFFORTS.length + (Object.hasOwn(thinkingLevelMap, "off") ? 1 : 0) &&
+    (!Object.hasOwn(thinkingLevelMap, "off") || thinkingLevelMap.off === "none") &&
+    EFFORTS.every((effort) => thinkingLevelMap[effort] === effort || thinkingLevelMap[effort] === null) &&
+    EFFORTS.some((effort) => thinkingLevelMap[effort] === effort);
+}
+
+export function isAutomaticCandidate(model: Model<Api>, allowUnrecognized = false, nativeCatalog = false): model is ChatModel {
   if (model.provider !== "llama.cpp" || model.api !== "openai-completions" || (!model.reasoning && !allowUnrecognized)) return false;
+  if (nativeCatalog && hasNativeEfforts(model)) return true;
   const compat = (model as ChatModel).compat;
   if (compat?.thinkingFormat && compat.thinkingFormat !== "qwen-chat-template") return false;
   if (compat?.supportsReasoningEffort || compat?.chatTemplateKwargs) return false;
@@ -26,8 +43,8 @@ export function isAutomaticCandidate(model: Model<Api>, allowUnrecognized = fals
   );
 }
 
-export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnrecognized = false): ChatModel | undefined {
-  if (!isAutomaticCandidate(model, allowUnrecognized) || !isRecord(props)) return undefined;
+export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnrecognized = false, nativeCatalog = false): ChatModel | undefined {
+  if (!isAutomaticCandidate(model, allowUnrecognized, nativeCatalog) || !isRecord(props)) return undefined;
   const caps = props.chat_template_caps;
   if (!isRecord(caps) || caps.supports_reasoning_effort !== true) return undefined;
   const reported = caps.reasoning_effort_levels;
@@ -49,7 +66,9 @@ export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnr
     if (reported.includes(effort)) thinkingLevelMap[effort] = effort;
   }
 
-  const hasToggle = model.reasoning && model.compat?.thinkingFormat === "qwen-chat-template";
+  const nativeEfforts = nativeCatalog && hasNativeEfforts(model);
+  const hasToggle = model.reasoning && (model.compat?.thinkingFormat === "qwen-chat-template" ||
+    (nativeEfforts && typeof props.chat_template === "string" && props.chat_template.includes("enable_thinking")));
   if (hasNativeOff) thinkingLevelMap.off = "none";
   else if (hasToggle) thinkingLevelMap.off = "off";
 
@@ -66,7 +85,7 @@ export function withReasoningEfforts(model: Model<Api>, props: unknown, allowUnr
       supportsReasoningEffort: false,
       thinkingFormat: "chat-template",
       chatTemplateKwargs: {
-        ...(hasToggle || hasNativeOff ? { enable_thinking: { $var: "thinking.enabled" as const } } : {}),
+        ...(hasToggle || hasNativeOff || nativeEfforts ? { enable_thinking: { $var: "thinking.enabled" as const } } : {}),
         ...(hasToggle || caps.supports_preserve_reasoning === true ? { preserve_thinking: true } : {}),
         reasoning_effort: { $var: "thinking.effort", omitWhenOff: !hasNativeOff },
       },

@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
-- Allow npm installation with Pi through 1.11.0. On Pi 1.11.0, thinking budgets and thinking-level preservation on `/reload` may not work as expected.
+- Support Pi through 1.11.0, including thinking budgets and keeping the active model’s thinking levels when `/reload` can’t verify them.
 
 ## [0.4.3] - 2026-12-23
 

@@ -23,6 +23,27 @@ test("uses native efforts without inventing aliases or changing unrelated model 
   });
 });
 
+test("adds budgets to Pi's native effort map only for untouched catalog models", () => {
+  const native = model({
+    thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh", max: null },
+    compat: {
+      supportsReasoningEffort: false,
+      thinkingFormat: "chat-template",
+      chatTemplateKwargs: {
+        enable_thinking: { $var: "thinking.enabled" },
+        reasoning_effort: { $var: "thinking.effort" },
+      },
+    },
+  });
+  assert.equal(withReasoningEfforts(native, props, true), undefined);
+  const next = withReasoningEfforts(native, props, true, true);
+  assert.equal(next.compat.thinkingTokenBudgetField, "thinking_budget_tokens");
+  assert.deepEqual(getSupportedThinkingLevels(next), ["low", "medium", "xhigh"]);
+
+  const overridden = { ...native, thinkingLevelMap: { ...native.thinkingLevelMap, low: "custom" } };
+  assert.equal(withReasoningEfforts(overridden, props, true, true), undefined);
+});
+
 test("effort-only templates do not acquire an off switch", () => {
   const next = withReasoningEfforts(model({ thinkingLevelMap: undefined, compat: {} }), props);
   assert.deepEqual(getSupportedThinkingLevels(next), ["low", "medium", "xhigh"]);

@@ -91,6 +91,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
   assert.equal(refresh.errors.size, 0);
   const original = runtime.getModel("llama.cpp", "qwen");
   assert.ok(original);
+  const piDiscoversEfforts = original.compat?.thinkingFormat === "chat-template";
   const providerBefore = runtime.getProvider("llama.cpp");
   const classifierBefore = runtime.getModelOfType("classifier", "llama.cpp", "qwen");
   let loaded = await loadExtensions([join(process.cwd(), "extensions/index.ts")], dir, createEventBus());
@@ -268,9 +269,9 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
   await t.test("recovers a configured native effort after same-model reselection", async (t) => {
     session.settingsManager.setModelThinkingLevel("llama.cpp", "qwen", "xhigh");
     t.after(() => session.settingsManager.removeModelThinkingLevel("llama.cpp", "qwen"));
-    // Pi clamps this selection to the stock map and skips model_select for the same ID.
+    // Older Pi versions clamp the selection before our discovery runs.
     await session.setModel(runtime.getModel("llama.cpp", "qwen"));
-    assert.equal(session.thinkingLevel, "medium");
+    assert.equal(session.thinkingLevel, piDiscoversEfforts ? "xhigh" : "medium");
     await session.prompt("Use my configured reasoning level.");
     assert.equal(lastCompletionPayload().chat_template_kwargs.reasoning_effort, "xhigh");
 
@@ -327,7 +328,6 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     const refreshCatalog = async () => {
       assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
       const model = runtime.getModel("llama.cpp", "inkling");
-      assert.equal(model?.reasoning, false, "Pi does not detect effort-only templates");
       return model;
     };
 
@@ -366,8 +366,9 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     });
     serverProps = {};
     exposeSlots = true;
+    assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
     await session.setModel(enhanced);
-    await session.setModel(original);
+    await session.setModel(runtime.getModel("llama.cpp", "qwen"));
     for (let i = 0; i < 2; i++) {
       const before = requests.length;
       await session.prompt("Use slot pinning without native efforts.");
@@ -387,7 +388,8 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     const before = requests.length;
     assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
     const unloaded = runtime.getModel("llama.cpp", "qwen");
-    assert.equal(unloaded?.reasoning, false);
+    // Newer Pi preserves previously discovered capabilities while a model is unloaded.
+    assert.equal(unloaded?.reasoning, piDiscoversEfforts);
     await session.setModel(unloaded);
     await session.prompt("Autoload on this request.");
     assert.equal(session.getLastAssistantText(), "Hello.");
@@ -395,7 +397,7 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.ok(!requests.slice(before).some(({ path }) => path.startsWith("/props?") || path.startsWith("/slots")),
       "no model-specific probes before the router autoloads on generation");
     const first = lastCompletionPayload();
-    assert.equal(first.chat_template_kwargs?.reasoning_effort, undefined);
+    assert.equal(first.thinking_budget_tokens, undefined, "the extension does not enhance the unloaded model");
     assert.equal(first.id_slot, undefined);
     assert.equal(first.cache_prompt, undefined);
 

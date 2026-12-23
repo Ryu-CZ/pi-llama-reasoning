@@ -108,10 +108,11 @@ export default function (pi: ExtensionAPI) {
     slotProps = undefined;
     const active = ctx.model;
     const model = reload?.candidate ?? active;
-    if (!model || !reasoning.isAutomaticCandidate(model, true)) return;
-    if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
+    if (!model) return;
+    const nativeCatalog = isNativeCatalogModel(ctx, model) === true;
     // Pi copies models with overrides, even when reasoning: false matches the catalog value.
-    if (!model.reasoning && !isNativeCatalogModel(ctx, model)) return;
+    if ((!model.reasoning && !nativeCatalog) || !reasoning.isAutomaticCandidate(model, true, nativeCatalog)) return;
+    if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
 
     const controller = new AbortController();
     pendingDiscovery = controller;
@@ -132,7 +133,7 @@ export default function (pi: ExtensionAPI) {
           expires: Date.now() + DISCOVERY_TIMEOUT_MS,
         };
       }
-      const enhancedModel = reasoning.withReasoningEfforts(model, props, true);
+      const enhancedModel = reasoning.withReasoningEfforts(model, props, true, nativeCatalog);
       if (!enhancedModel) {
         // Back off for loaded models with no usable capabilities, not presets waiting to load.
         unsupported = { model, retryAfter: Date.now() + UNSUPPORTED_RETRY_MS };
@@ -213,7 +214,7 @@ export default function (pi: ExtensionAPI) {
     if (ownedModel && isUnchanged(model, ownedModel)) {
       reloadSources.set(ctx.sessionManager, ownedModel);
     } else if (isNativeCatalogModel(ctx, model)) {
-      reloadSources.set(ctx.sessionManager, { model, snapshot: structuredClone(model), enhanced: false });
+      reloadSources.set(ctx.sessionManager, { model, snapshot: structuredClone(model), enhanced: reasoning.hasNativeEfforts(model) });
     }
   });
 }

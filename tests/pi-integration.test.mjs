@@ -372,6 +372,53 @@ test("Pi loader, built-in provider, thinking selector and serializer work togeth
     assert.equal(lastCompletionPayload().chat_template_kwargs?.reasoning_effort, undefined);
   });
 
+  // Pi copies every provider model on each lookup once models.json mentions the provider.
+  const configureModel = async (t, id, override) => {
+    const active = session.model;
+    t.after(async () => {
+      catalog.data[0].meta.n_ctx = 32768;
+      await rm(modelsPath, { force: true });
+      assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+      await session.setModel(active);
+    });
+    await writeFile(modelsPath, JSON.stringify({ providers: { "llama.cpp": { modelOverrides: { [id]: override } } } }));
+    assert.equal((await runtime.refresh({ providers: ["llama.cpp"], allowNetwork: true })).errors.size, 0);
+    await session.setModel(runtime.getModel("llama.cpp", "qwen"));
+    session.setThinkingLevel("medium");
+  };
+
+  await t.test("an override for another model keeps budgets", async (t) => {
+    await configureModel(t, "another-model", { contextWindow: 4096 });
+    await session.prompt("Hello with another model overridden.");
+    assert.equal(lastCompletionPayload().chat_template_kwargs.reasoning_effort, "medium");
+    assert.equal(lastCompletionPayload().thinking_budget_tokens, 8192);
+  });
+
+  await t.test("an override for another model keeps reload catalog updates", async (t) => {
+    await configureModel(t, "another-model", { contextWindow: 4096 });
+    catalog.data[0].meta.n_ctx = 16384;
+    await session.reload();
+    assert.equal(session.model.contextWindow, 16384);
+    assert.equal(session.thinkingLevel, "medium");
+  });
+
+  await t.test("an override for another model keeps selection catalog updates", async (t) => {
+    await configureModel(t, "another-model", { contextWindow: 4096 });
+    const selected = runtime.getModel("llama.cpp", "qwen");
+    await session.setModel({ ...enhanced, id: "another-model" });
+    catalog.data[0].meta.n_ctx = 12288;
+    await session.setModel(selected);
+    assert.equal(session.model.contextWindow, 12288);
+  });
+
+  await t.test("an override unrelated to reasoning keeps budgets", async (t) => {
+    await configureModel(t, "qwen", { name: "My Qwen" });
+    await session.prompt("Hello with a renamed model.");
+    assert.equal(session.model.name, "My Qwen");
+    assert.equal(lastCompletionPayload().chat_template_kwargs.reasoning_effort, "medium");
+    assert.equal(lastCompletionPayload().thinking_budget_tokens, 8192);
+  });
+
   await t.test("reuses unsupported effort discovery without skipping fresh slot status checks", async (t) => {
     const active = session.model;
     t.after(async () => {

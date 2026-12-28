@@ -60,8 +60,12 @@ export default function (pi: ExtensionAPI) {
   const applyingModels = new WeakSet<Model>();
 
   function isNativeCatalogModel(ctx: ExtensionContext, model: ModelSelectEvent["model"]) {
-    const nativeModels = ctx.modelRegistry.getRegisteredNativeProvider(model.provider)?.getModels();
-    return nativeModels?.includes(model) && ctx.modelRegistry.find(model.provider, model.id) === model;
+    // Any models.json entry for the provider makes Pi return a new copy of every model on each
+    // lookup, so compare contents. A model's own override adds keys, even when values match.
+    const native = ctx.modelRegistry.getRegisteredNativeProvider(model.provider)?.getModels()
+      .find((entry) => entry.id === model.id);
+    return !!native && isDeepStrictEqual(model, native) &&
+      isDeepStrictEqual(ctx.modelRegistry.find(model.provider, model.id), native);
   }
 
   async function refreshLlamaCatalog(ctx: ExtensionContext, retryMissingModelId?: string) {
@@ -122,7 +126,8 @@ export default function (pi: ExtensionAPI) {
     };
 
     // Pi 1.10+ already discovered these efforts. Keep its map and kwargs, and only add the budget.
-    if (nativeCatalog && reasoning.hasNativeEfforts(model)) {
+    // Overrides that leave that stock map alone need it too; explicit budget settings still win.
+    if (reasoning.hasNativeEfforts(model)) {
       await applyEffortModel(reasoning.withThinkingBudget(model), "pi-native");
       return;
     }

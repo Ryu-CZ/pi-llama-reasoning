@@ -36,22 +36,28 @@ export class SlotLeases {
     const db = this.open();
     const retired = [...retiredOwners].filter(([, path]) => path === this.dbPath).map(([owner]) => owner);
     const assigned = this.transaction(db, () => {
-      const leases = db.prepare("SELECT scope, slot_id AS slotId, session_id AS sessionId, pid, owner FROM leases").all() as unknown as (OwnedLease & { scope: string })[];
+      const leases = db.prepare(`
+        SELECT scope, slot_id AS slotId, session_id AS sessionId, pid, owner FROM leases
+      `).all() as unknown as (OwnedLease & { scope: string })[];
       const removeOwner = db.prepare("DELETE FROM leases WHERE owner = ?");
       for (const owner of retired) removeOwner.run(owner);
       for (const lease of leases) {
         if (isDead(lease.pid)) removeOwner.run(lease.owner);
       }
 
-      const current = leases.find((lease) => lease.owner === this.owner && lease.scope === scope && lease.sessionId === sessionId);
+      const current = leases.find((lease) =>
+        lease.owner === this.owner && lease.scope === scope && lease.sessionId === sessionId);
       // Retaining our current slot is safe even while its request is busy.
-      const retained = current && slotIds.includes(current.slotId) && (explicitSlot === undefined || explicitSlot === current.slotId)
-        ? current.slotId
-        : undefined;
+      const canRetain = current && slotIds.includes(current.slotId) &&
+        (explicitSlot === undefined || explicitSlot === current.slotId);
+      const retained = canRetain ? current.slotId : undefined;
       removeOwner.run(this.owner);
-      const occupied = new Set((db.prepare("SELECT slot_id AS slotId FROM leases WHERE scope = ?").all(scope) as unknown as { slotId: number }[]).map((lease) => lease.slotId));
-      const candidates = explicitSlot === undefined ? slotIds : slotIds.filter((slotId) => slotId === explicitSlot);
-      const slotId = retained ?? candidates.find((candidate) => !occupied.has(candidate) && !busyIds.includes(candidate));
+
+      const rows = db.prepare("SELECT slot_id AS slotId FROM leases WHERE scope = ?")
+        .all(scope) as unknown as { slotId: number }[];
+      const occupied = new Set(rows.map((row) => row.slotId));
+      const candidates = explicitSlot === undefined ? slotIds : slotIds.filter((id) => id === explicitSlot);
+      const slotId = retained ?? candidates.find((id) => !occupied.has(id) && !busyIds.includes(id));
       if (slotId !== undefined) {
         db.prepare("INSERT INTO leases (scope, slot_id, session_id, pid, owner) VALUES (?, ?, ?, ?, ?)")
           .run(scope, slotId, sessionId, process.pid, this.owner);

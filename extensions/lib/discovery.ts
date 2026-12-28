@@ -1,5 +1,8 @@
 import { isRecord } from "./records.ts";
 
+// Optional discovery should not hold up startup or prompting for Pi's full request timeout.
+export const DISCOVERY_TIMEOUT_MS = 3000;
+
 export function serverRoot(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 }

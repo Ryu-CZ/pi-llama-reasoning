@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveConnection } from "./connection.ts";
-import { fetchLoadedModelProps, fetchLoadedModelSlots, serverRoot, type SlotSnapshot } from "./discovery.ts";
+import { DISCOVERY_TIMEOUT_MS, fetchLoadedModelProps, fetchLoadedModelSlots, serverRoot, type SlotSnapshot } from "./discovery.ts";
 import { isRecord } from "./records.ts";
 import { SlotLeases } from "./slot-leases.ts";
 
@@ -180,7 +180,7 @@ export function registerSlotPinning(
     const currentEpoch = epoch;
     const controller = new AbortController();
     pending = controller;
-    const signals = [controller.signal, AbortSignal.timeout(3000)];
+    const signals = [controller.signal, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)];
     if (ctx.signal) signals.push(ctx.signal);
     const signal = AbortSignal.any(signals);
     try {
@@ -231,7 +231,7 @@ export function registerSlotPinning(
       }
       const key = modelKey(ctx);
       try {
-        const inspected = await inspectSlots(ctx, AbortSignal.timeout(3000));
+        const inspected = await inspectSlots(ctx, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS));
         if (key !== modelKey(ctx)) return;
         if (!inspected) {
           ctx.ui.notify("Slot inspection unavailable for this loaded model. No server settings changed.", "warning");

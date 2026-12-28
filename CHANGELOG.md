@@ -13,9 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Overriding one llama.cpp model in `models.json` no longer stops other models from getting thinking budgets or context-size updates from `/reload` and `/model`.
-- Overridden models keep thinking budgets if their native effort levels are unchanged.
-- Slot pinning recovers after `/reload` when the old slot couldn’t be released in time.
+- Keep thinking budgets when `models.json` customizes llama.cpp models without changing their effort levels.
+- Keep `/reload` and `/model` context-size updates when `models.json` overrides a different model.
+- Recover slot pinning after `/reload` when the old slot couldn’t be released in time.
 
 ## [0.4.4] - 2026-12-23
 

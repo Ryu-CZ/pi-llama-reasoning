@@ -35,7 +35,7 @@ test("adds budgets without rebuilding Pi's native effort map or template kwargs"
       },
     },
   });
-  assert.equal(withReasoningEfforts(native, props, true), undefined);
+  assert.equal(withReasoningEfforts(native, props), undefined);
   assert.equal(hasNativeEfforts(native), true);
   const next = withThinkingBudget(native);
   assert.equal(next.compat.thinkingTokenBudgetField, "thinking_budget_tokens");
@@ -76,7 +76,6 @@ test("preserves explicit token-budget fields, legacy flags and per-level samplin
 test("leaves explicit reasoning configuration and other providers untouched", () => {
   for (const original of [
     model({ provider: "other" }),
-    model({ reasoning: false }),
     model({ api: "anthropic-messages" }),
     model({ thinkingLevelMap: { low: "low", high: "high" } }),
     model({ compat: { thinkingFormat: "openai" } }),

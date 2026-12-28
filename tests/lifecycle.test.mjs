@@ -414,3 +414,21 @@ test("reload replaces the active model only when it can verify the new entry", a
     });
   }
 });
+
+test("only an untouched catalog model may be promoted to reasoning", async (t) => {
+  for (const [name, configured, promoted] of [
+    ["untouched copy", (entry) => ({ ...entry }), true],
+    ["explicit reasoning: false", (entry) => ({ ...entry, samplingParams: undefined }), false],
+  ]) {
+    await t.test(name, async (t) => {
+      mockRouter(t);
+      const native = model({ reasoning: false, thinkingLevelMap: undefined, compat: {} });
+      const f = fixture(native);
+      const state = copyingRegistry(f, native);
+      state.configured = configured;
+      f.ctx.model = state.configured(native);
+      await f.emit("session_start");
+      assert.equal(f.ctx.model.reasoning, promoted);
+    });
+  }
+});

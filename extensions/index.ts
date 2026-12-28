@@ -133,7 +133,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (reload?.source.effortSource === "pi-native") return; // A refreshed fallback map must not replace Pi's native map.
     // Pi copies models with overrides, even when reasoning: false matches the catalog value.
-    if ((!model.reasoning && !nativeCatalog) || !reasoning.isAutomaticCandidate(model, true)) return;
+    if ((!model.reasoning && !nativeCatalog) || !reasoning.isAutomaticCandidate(model)) return;
     if (beforePrompt && unsupported?.model === model && unsupported.retryAfter > Date.now()) return;
 
     const controller = new AbortController();
@@ -155,7 +155,7 @@ export default function (pi: ExtensionAPI) {
           expires: Date.now() + DISCOVERY_TIMEOUT_MS,
         };
       }
-      const enhancedModel = reasoning.withReasoningEfforts(model, props, true);
+      const enhancedModel = reasoning.withReasoningEfforts(model, props);
       if (!enhancedModel) {
         // Back off for loaded models with no usable capabilities, not presets waiting to load.
         unsupported = { model, retryAfter: Date.now() + UNSUPPORTED_RETRY_MS };

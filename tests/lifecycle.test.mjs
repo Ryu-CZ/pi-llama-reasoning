@@ -321,3 +321,96 @@ test("missing capability reporting keeps the original model without warnings", a
   assert.equal(f.ctx.model, original);
   assert.deepEqual(f.notifications, []);
 });
+
+// Pi 1.10+ discovers efforts itself, leaving only the budget field to add.
+function nativeModel(overrides = {}) {
+  return model({
+    thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh", max: null },
+    compat: {
+      thinkingFormat: "chat-template", supportsReasoningEffort: false,
+      chatTemplateKwargs: { enable_thinking: { $var: "thinking.enabled" }, reasoning_effort: { $var: "thinking.effort" } },
+    },
+    ...overrides,
+  });
+}
+
+// With a models.json entry for the provider, every registry lookup returns a new copy.
+function copyingRegistry(f, initial) {
+  const state = { native: initial, configured: (entry) => ({ ...entry }), error: undefined, refreshed: initial };
+  Object.assign(f.ctx.modelRegistry, {
+    getRegisteredNativeProvider: () => ({ getModels: () => [state.native] }),
+    find: () => state.configured(state.native),
+    getError: () => state.error,
+    refresh: async () => {
+      state.native = state.refreshed;
+      return { aborted: false, errors: new Map() };
+    },
+  });
+  return state;
+}
+
+test("a copy with its own override still gets the budget for native efforts", async (t) => {
+  const calls = mockRouter(t);
+  const copy = nativeModel({ name: "My Qwen" });
+  const f = fixture(copy);
+  copyingRegistry(f, nativeModel()).configured = () => copy;
+  await f.emit("session_start");
+  assert.equal(f.ctx.model.compat.thinkingTokenBudgetField, "thinking_budget_tokens");
+  assert.equal(f.ctx.model.name, "My Qwen");
+  assert.deepEqual(calls, []);
+});
+
+test("selecting a model applies the refreshed catalog only when it is untouched", async (t) => {
+  for (const [name, arrange, applied] of [
+    ["untouched copy", () => {}, true],
+    ["own override", (state) => { state.configured = (entry) => ({ ...entry, samplingParams: undefined }); }, false],
+    ["models.json error", (state) => { state.error = "invalid models.json"; }, false],
+  ]) {
+    await t.test(name, async (t) => {
+      mockRouter(t);
+      const f = fixture(nativeModel());
+      const state = copyingRegistry(f, f.ctx.model);
+      state.refreshed = nativeModel({ contextWindow: 65536 });
+      arrange(state);
+      f.ctx.model = state.configured(state.native);
+      await f.emit("model_select", { source: "set", model: f.ctx.model });
+      assert.equal(f.ctx.model.contextWindow, applied ? 65536 : 32768);
+    });
+  }
+});
+
+test("reload replaces the active model only when it can verify the new entry", async (t) => {
+  for (const [name, arrange, applied] of [
+    ["untouched copy", () => {}, true],
+    ["offline", (state, t) => {
+      const previous = process.env.PI_OFFLINE;
+      process.env.PI_OFFLINE = "1";
+      t.after(() => {
+        if (previous === undefined) delete process.env.PI_OFFLINE;
+        else process.env.PI_OFFLINE = previous;
+      });
+    }, false],
+    ["changed endpoint", (state) => { state.refreshed = { ...state.refreshed, baseUrl: "http://other:8080/v1" }; }, false],
+    ["own override", (state) => { state.configured = (entry) => ({ ...entry, samplingParams: undefined }); }, false],
+  ]) {
+    await t.test(name, async (t) => {
+      mockRouter(t);
+      const sessionManager = {};
+      const previous = fixture(nativeModel());
+      previous.ctx.sessionManager = sessionManager;
+      copyingRegistry(previous, previous.ctx.model);
+      await previous.emit("session_start", { reason: "startup" });
+      const active = previous.ctx.model;
+      await previous.emit("session_shutdown", { reason: "reload" });
+
+      const reloaded = fixture(active);
+      reloaded.ctx.sessionManager = sessionManager;
+      const state = copyingRegistry(reloaded, nativeModel());
+      state.refreshed = nativeModel({ contextWindow: 65536 });
+      arrange(state, t);
+      await reloaded.emit("session_start", { reason: "reload" });
+      assert.equal(reloaded.ctx.model.contextWindow, applied ? 65536 : 32768);
+      assert.equal(reloaded.ctx.model.compat.thinkingTokenBudgetField, "thinking_budget_tokens");
+    });
+  }
+});

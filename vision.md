@@ -160,38 +160,38 @@ The README uses the PNG export at `media/integration-flow-lr-dark.png` so the sa
 
 Rendered overview: [reasoning-flow.png](media/reasoning-flow.png).
 
-Pi owns the provider, authentication, model management, thinking selector, and request serializer. The extension discovers native efforts and replaces only the active session model with an enhanced copy.
+Pi owns the provider, authentication, model management, thinking selector, and request serializer. Pi 1.10+ discovers native efforts for its catalog, so the extension only adds the budget field. Otherwise the extension discovers them. Either way it replaces only the active session model with an enhanced copy.
 
 ```mermaid
 %%{init: {"theme": "neutral", "fontFamily": "monospace", "sequence": {"noteMargin": 40, "width": 240, "mirrorActors": false}}}%%
 sequenceDiagram
-    participant Pi as Pi 1.5.2
+    participant Pi as Pi
     participant Ext as pi-llama-reasoning
     participant Router as llama.cpp router
 
-    Note over Pi: Built-in login and catalog<br/>Model loading and selection<br/>Qwen path: off / medium
-    Pi->>Ext: Session start, model selection, or before prompt
-    Note over Ext: Check automatic candidate<br/>Keep explicit settings intact<br/>Skip enhanced model objects
-    Ext->>Pi: Resolve model endpoint, credentials, and headers
-    Pi-->>Ext: Existing connection details
-    Ext->>Router: GET /models
-    Router-->>Ext: Selected model status
-    alt Selected model is loaded
-        Ext->>Router: GET /props?model=selected-id
-        Router-->>Ext: chat_template_caps
-        Note over Ext: Require supports_reasoning_effort<br/>Read reasoning_effort_levels<br/>Example: low, medium, xhigh
-        opt Reported efforts are supported Pi labels
-            Ext->>Pi: pi.setModel(enhanced active-model copy)
-            Note over Pi: Inject thinkingLevelMap<br/>thinkingFormat: chat-template<br/>Map native reasoning_effort<br/>from thinking.effort<br/>Keep existing off toggle
+    Note over Pi: Built-in login and catalog<br/>Model loading and selection
+    Pi->>Ext: Session start, model selection, reload, or before prompt
+    alt Pi already mapped native efforts (Pi 1.10+)
+        Note over Ext: Keep Pi's map and kwargs<br/>No discovery requests
+        Ext->>Pi: pi.setModel(copy with budget field)
+    else Eligible entry without native efforts
+        Ext->>Pi: Resolve model endpoint, credentials, and headers
+        Pi-->>Ext: Existing connection details
+        Ext->>Router: GET /models
+        Router-->>Ext: Selected model status
+        opt Selected model is loaded
+            Ext->>Router: GET /props?model=selected-id
+            Router-->>Ext: chat_template_caps
+            Note over Ext: Require supports_reasoning_effort<br/>Read reasoning_effort_levels
+            opt Reported efforts are supported Pi labels
+                Ext->>Pi: pi.setModel(enhanced copy)
+                Note over Pi: thinkingLevelMap<br/>chat-template kwargs<br/>budget field
+            end
         end
-    else Not loaded
-        Note over Ext: Stop discovery<br/>Leave active model unchanged
     end
-    opt Enhancement applied: user selects medium
-        Pi->>Pi: Thinking selector reads new map
-        Pi->>Router: Built-in serializer: POST /v1/chat/completions<br/>chat_template_kwargs.reasoning_effort = medium
-        Router-->>Pi: Stream model response
-    end
+    Pi->>Pi: Thinking selector reads the active map
+    Pi->>Router: Built-in serializer: POST /v1/chat/completions<br/>reasoning_effort + thinking_budget_tokens
+    Router-->>Pi: Stream model response
 ```
 
 The injected `compat.chatTemplateKwargs` are metadata for Pi’s existing serializer, not a second HTTP client for generation. The extension also retains the Qwen toggle/preservation behavior where applicable. It enables `compat.thinkingTokenBudgetField: "thinking_budget_tokens"` when neither an explicit budget field nor a legacy budget flag is configured. Pi’s serializer then sends the level’s resolved budget alongside its native effort. It does not change budget settings, sampling, the provider catalog, or persistent settings.
@@ -289,7 +289,9 @@ The loader/runtime fixture changes context and native efforts, checks the active
 
 ## Code map
 
-- `extensions/index.ts`: lifecycle hooks, authentication, cancellation, active-model replacement.
+- `extensions/index.ts`: event wiring, reasoning discovery, cancellation, active-model replacement.
+- `extensions/lib/catalog.ts`: recognising untouched catalog models, refreshing the catalog through Pi.
+- `extensions/lib/reload.ts`: one-shot handoff of the active model across `/reload`.
 - `extensions/lib/discovery.ts`: HTTP discovery, loaded-status guard, slot validation, endpoint paths.
 - `extensions/lib/connection.ts`: shared resolution of Pi’s endpoint, credentials, and headers.
 - `extensions/lib/slots.ts`: request pinning, lifecycle cleanup, footer state, `/slots` inspection.
@@ -326,9 +328,10 @@ Project setup follows `pi-minimal-footer`: TypeScript under `extensions/`, Node 
 
 ## Verification
 
+- Module split (`catalog`, `reload`) and removal of the test-only candidate flag: typecheck and all 101 tests passed on Pi 1.5.2 through 1.12.0 on Node.js 26.15.0. Live requests on Pi 1.11.0 and 1.12.0 still carried the effort, budget and slot fields. A live `/reload` was not repeated after the split.
 - Pi 1.12.0: its code diff from 1.11.0 does not touch the llama.cpp extension, serializer, extension loader or model runtime. Typecheck and all tests passed; a live TUI session covered effort selection and forwarding, slot pinning, `/slots` and `/reload`. CI covers each release from 1.5.2 through 1.12.0.
 - `models.json` override regression: with only other llama.cpp models overridden, the active model lost its thinking budget and `/reload` and `/model` kept the old context size. Integration tests cover all three, plus a same-model override unrelated to reasoning. Typecheck and all 88 tests passed on Pi 1.5.2 through 1.12.0 on Node.js 26.15.0. A live llama.cpp router with `Qwen4-35B-A3B-UD-IQ4_XS` and Pi 1.11.0 and 1.12.0 received `thinking_budget_tokens: 16384` at `high`, with and without overrides for other models; before the fix, the overrides removed the field. Live `/reload` context changes were not tested.
-- Effort-only templates: llama.cpp’s detector reports `minimal`, `low`, `medium`, `high`, and `max` for Inkling-2-Mini’s official template, without loading weights. Pi’s stock detector returns `reasoning: false` because the template lacks `enable_thinking`. The extension only promotes a non-reasoning model when the active, native, and effective catalog entries are the same object. Pi copies configured entries, including an explicit `reasoning: false` override; copies fail closed. The integration fixture verifies the selector, serialized effort, and explicit disable. All 62 tests passed on Pi 1.5.2 through 1.8.0 on Node.js 22.19.0 and 26.13.1. No GGUF or live generation was tested.
+- Effort-only templates: llama.cpp’s detector reports `minimal`, `low`, `medium`, `high`, and `max` for Inkling-2-Mini’s official template, without loading weights. Pi’s stock detector returns `reasoning: false` because the template lacks `enable_thinking`. The extension only promotes a non-reasoning model when the active and effective catalog entries both equal the native provider’s original. A model’s own override, including an explicit `reasoning: false`, adds keys and fails closed. The integration fixture verifies the selector, serialized effort, and explicit disable. All 62 tests passed on Pi 1.5.2 through 1.8.0 on Node.js 22.19.0 and 26.13.1. No GGUF or live generation was tested.
 - Autoload regression: the router fixture serves an unloaded preset, transitions it to loaded on the first chat request, and exposes reasoning capabilities and slots afterward. The first request makes no model-specific `/props` or `/slots` probes and sends no native effort or slot/cache overrides. After a real Pi catalog refresh and model reselection, the next request sends native effort, budget, and slot/cache fields. All 61 tests passed on Pi 1.5.2, 1.6.0, 1.6.1, 1.7.0, and 1.8.0 with Node.js 22.19.0 and 26.13.1. No extra event subscription is needed for this path; no live autoload was tested.
 - Pi 1.5.2, 1.6.0, 1.6.1, 1.7.0, and 1.8.0: typecheck and all 60 tests passed on Node.js 22.19.0 and 26.13.1. CI covers all five Pi releases; local installs pin 1.8.0. Integration tests exercise Pi’s real loader, provider, and serializer against a local HTTP fixture, not a live router.
 - Pi 1.6.0: typecheck and all 60 tests passed on Node.js 22.19.0 and 26.10.0. The packed extension installed alongside Pi 1.6.0 with strict peer resolution. Integration tests used a local HTTP fixture, not a live router.
@@ -359,11 +362,9 @@ The local description now names both native efforts and token budgets. Keep keyw
 
 ## Code readability
 
-The entry point uses `discovery` and `reasoning` module namespaces to distinguish network I/O from pure transformation. Lifecycle state names identify warned model IDs and pending discovery. Enhanced models already fail the eligibility check because their format is `chat-template`; a separate WeakSet tracked the same exclusion and has been removed. Authentication, cancellation, and active-model replacement stay in the Pi integration layer. Discovery returns raw `/props`, so its name is `fetchLoadedModelProps()`, not an effort parser. `QWEN_THINKING_MAP` names the specific built-in configuration used to detect overrides.
+Modules split by responsibility: `discovery` does network I/O, `reasoning` is pure model transformation, `catalog` and `reload` answer whether a model may be replaced, `slots` and `slot-leases` own pinning and its storage, and `index.ts` wires Pi events to them. Enhanced models fail the eligibility check because their format is `chat-template`. `isAutomaticCandidate()` judges only a model’s reasoning configuration; whether `reasoning: false` may be overridden depends on provenance, which the entry point checks. Discovery returns raw `/props`, so its name is `fetchLoadedModelProps()`, not an effort parser. `QWEN_THINKING_MAP` names the specific built-in configuration used to detect overrides.
 
-The integration test keeps one real Pi session and local HTTP fixture, with named sequential subtests for discovery, default budgets/off, custom budgets, clamping, catalog replacement, reload, and explicit overrides. Temporary budget/model/server mutations are reset by subtest cleanup. Discovery tests live beside the module they exercise rather than mixing HTTP behavior into the pure transformation tests.
-
-The dead-code/test audit found no unused source exports or obsolete tests. Retained unit and integration overlap covers different boundaries: isolated decisions versus the actual Pi loader/provider/serializer. Strict TypeScript unused checks pass. Node coverage executes every source line (80.12% branch coverage); that supports reachability, not exhaustive branch coverage. All 28 reported tests pass; the increase from 22 comes from naming existing integration scenarios, not new feature coverage. These internal changes do not need a user-facing changelog entry.
+The integration test keeps one real Pi session and local HTTP fixture, with named sequential subtests. Temporary budget/model/server mutations are reset by subtest cleanup. Unit and integration overlap covers different boundaries: isolated decisions versus the actual Pi loader/provider/serializer. Lifecycle tests use a registry that returns copies to mimic a `models.json` entry. Coverage from `npm run test:coverage` excludes the integration tests and appears to undercount `slot-leases.ts`, whose tests partly run in child processes and re-imported modules.
 
 ## README review corrections
 

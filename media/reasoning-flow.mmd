@@ -4,9 +4,13 @@ sequenceDiagram
     participant Ext as This extension
     participant Router as llama.cpp
     Pi->>Ext: Session start or model selected
-    Ext->>Router: GET /models: check loaded status
-    Router-->>Ext: Selected model is loaded
-    Ext->>Router: GET /props: discover native efforts
-    Router-->>Ext: low, medium, xhigh (example)
-    Ext->>Pi: Enable native efforts and Pi budgets
+    alt Pi 1.10+ already found the efforts
+        Ext->>Pi: Add Pi budgets
+    else Pi has no native efforts
+        Ext->>Router: GET /models: check loaded status
+        Router-->>Ext: Selected model is loaded
+        Ext->>Router: GET /props: discover native efforts
+        Router-->>Ext: low, medium, xhigh (example)
+        Ext->>Pi: Enable native efforts and Pi budgets
+    end
     Pi->>Router: Prompt + chosen effort + Pi budget

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Support Pi 1.12.0.
+
 ### Fixed
 
 - Keep thinking budgets, and `/reload` and `/model` context-size updates, when `models.json` overrides other llama.cpp models. Models with overrides that leave Pi’s native effort levels unchanged get budgets too.

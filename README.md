@@ -20,7 +20,7 @@ Pi’s built-in client still handles login, model management, and generation. Th
 
 ## Install
 
-Supports Pi **1.5.2 through 1.8.0**. Requires Node.js **22.19.0+**.
+Supports Pi **1.5.2 through 1.12.0**. Requires Node.js **22.19.0+**.
 
 ```bash
 pi install npm:pi-llama-reasoning

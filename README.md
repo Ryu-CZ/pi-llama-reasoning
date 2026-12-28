@@ -42,7 +42,7 @@ Restart Pi after installing. Your own reasoning, budget, sampling, slot, and cac
 
 ## Slots
 
-Slots are assigned automatically. Sessions share them only if they run on the same machine with the same cache directory, server, and model.
+Slots are assigned automatically and kept separate between sessions that use the same machine, cache directory, server, and model. A slot doesn’t guarantee cache reuse: other clients, memory pressure, or a model reload can still force reprocessing.
 
 ### Server setup
 
@@ -51,8 +51,6 @@ Start your **llama.cpp server** with slot inspection and a slot per session. Thi
 ```text
 --slots --parallel 3 --kv-unified --no-cache-idle-slots
 ```
-
-A slot doesn’t guarantee cache reuse: other clients, memory pressure, or a model reload can force reprocessing.
 
 ### Check your slots
 

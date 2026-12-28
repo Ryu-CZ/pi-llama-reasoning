@@ -154,7 +154,7 @@ flowchart LR
     Ext <-->|Read model capabilities and slot state| Router
 ```
 
-The README uses the PNG export at `media/integration-flow-lr-dark.png` so the same diagram works outside GitHub. Regenerate it when this flowchart changes.
+`media/integration-flow-lr-dark.png` is the PNG export for places that don’t render Mermaid. Regenerate it when this flowchart changes.
 
 ## Information flow
 

@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Keep thinking budgets, and `/reload` and `/model` context-size updates, when `models.json` overrides other llama.cpp models. Models with overrides that leave Pi’s native effort levels unchanged get budgets too.
-- Automatic slot pinning recovers after `/reload` even if a database lock outlasts the slot cleanup retries.
+- Overriding one llama.cpp model in `models.json` no longer stops other models from getting thinking budgets or context-size updates from `/reload` and `/model`.
+- Overridden models keep thinking budgets if their native effort levels are unchanged.
+- Slot pinning recovers after `/reload` when the old slot couldn’t be released in time.
 
 ## [0.4.4] - 2026-12-23
 

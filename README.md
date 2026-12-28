@@ -17,6 +17,10 @@ You keep using `/login`, `/llama`, `/model`, and `/thinking`. There’s no separ
 
 ![Comparison on Pi 1.5.2: without the extension, fewer reasoning levels and one agent displacing another’s cache; with it, the model’s levels and a separate slot per agent.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/readme-preview.png)
 
+## How it works
+
+![Pi integration flow: the built-in llama.cpp client manages models and streams chat; the extension reads model capabilities and slot state, then supplies reasoning options and slot assignments.](https://raw.githubusercontent.com/Ryu-CZ/pi-llama-reasoning/main/media/integration-flow-lr-dark.png)
+
 ## Install
 
 Requires Pi **1.5.2 through 1.12.0** and Node.js **22.19.0+**.
@@ -44,6 +48,19 @@ Start your **llama.cpp server** with slot inspection and a slot per session. Thi
 ```
 
 The footer shows your slot, or why you don’t have one. `/slots` lists every slot, whether it’s busy, and which local session holds it.
+
+Example output. A `?` means the server did not report that counter.
+
+```text
+qwen
+├─ Slot 0: idle
+│  ├─ context 8192; prompt 23; processed 0; cached 0
+│  └─ lease: this session (PID 24180)
+└─ Slot 1: busy
+   ├─ context ?; prompt ?; processed ?; cached ?
+   └─ lease: no local lease
+Snapshot only. Counters are not total KV memory usage; local leases do not identify external clients.
+```
 
 To hide the footer status, add this to your Pi settings and restart Pi:
 
